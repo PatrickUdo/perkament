@@ -879,6 +879,8 @@ pub struct TextLine {
     pub quad: [(f32, f32); 4],
     /// Bytepositie van de eerste operator; samen met de tekst herkent dit de regel.
     key: usize,
+    /// Naam van het lettertype in de paginabronnen (voor het herkennen van alinea's).
+    font: Vec<u8>,
 }
 
 struct Segment {
@@ -909,7 +911,12 @@ fn page_content(doc: &Document, pid: ObjectId) -> Result<(Vec<u8>, Vec<Segment>)
 fn public_line(line: &Line) -> TextLine {
     let first = &line.fragments[0];
     let last = &line.fragments[line.fragments.len() - 1];
-    TextLine { text: line.raw.trim().to_string(), quad: quad(first.matrix, first.start, last.end), key: first.range.0 }
+    TextLine {
+        text: line.raw.trim().to_string(),
+        quad: quad(first.matrix, first.start, last.end),
+        key: first.range.0,
+        font: first.font.clone(),
+    }
 }
 
 /// Alle bewerkbare tekstregels in de content stream van de pagina.
@@ -1003,8 +1010,18 @@ pub fn complexity(doc: &Document, page_index: usize) -> Complexity {
 pub fn text_lines(doc: &Document, page_index: usize) -> Result<Vec<TextLine>> {
     let pid = page_id(doc, page_index)?;
     let (data, _) = page_content(doc, pid)?;
-    crate::pdfops::guarded(|| analyse(doc, pid, &data).lines.iter().map(public_line).collect())
-        .ok_or_else(|| anyhow!(t("err.content_read")))
+    let mut lines: Vec<TextLine> =
+        crate::pdfops::guarded(|| analyse(doc, pid, &data).lines.iter().map(public_line).collect())
+            .ok_or_else(|| anyhow!(t("err.content_read")))?;
+    // Het lettertype zelf, niet de naam in de bronnen: toegevoegde regels gebruiken
+    // hetzelfde lettertype onder een andere naam.
+    let fonts = doc.get_page_fonts(pid).unwrap_or_default();
+    for line in &mut lines {
+        if let Some(base) = fonts.get(&line.font).and_then(|f| f.get(b"BaseFont").ok()).and_then(|b| b.as_name().ok()) {
+            line.font = base.to_vec();
+        }
+    }
+    Ok(lines)
 }
 
 fn standard_font(original: &str) -> Dictionary {
@@ -1286,4 +1303,230 @@ pub fn repair_overlay_colors(doc: &mut Document) -> usize {
         fixed += 1;
     }
     fixed
+}
+
+// ---------------------------------------------------------------------------
+// Alinea's: meerdere regels tegelijk bewerken, regels toevoegen en weghalen
+// ---------------------------------------------------------------------------
+
+type Vec2 = (f32, f32);
+
+fn sub2(a: Vec2, b: Vec2) -> Vec2 {
+    (a.0 - b.0, a.1 - b.1)
+}
+
+fn dot(a: Vec2, b: Vec2) -> f32 {
+    a.0 * b.0 + a.1 * b.1
+}
+
+fn len2(a: Vec2) -> f32 {
+    dot(a, a).sqrt()
+}
+
+/// Ligging van een regel: eenheidsvector omhoog, hoogte, basislijn (langs `up`) en
+/// begin en einde langs de leesrichting.
+struct Placement {
+    up: Vec2,
+    height: f32,
+    baseline: f32,
+    from: f32,
+    to: f32,
+}
+
+fn placement(line: &TextLine) -> Option<Placement> {
+    let [bl, br, _, tl] = line.quad;
+    let up_vec = sub2(tl, bl);
+    let height = len2(up_vec);
+    if !(height > 0.01) {
+        return None;
+    }
+    let up = (up_vec.0 / height, up_vec.1 / height);
+    let along = (up.1, -up.0);
+    Some(Placement { up, height, baseline: dot(bl, up), from: dot(bl, along), to: dot(br, along) })
+}
+
+/// De regels die samen een alinea vormen met regel `index`, van boven naar beneden:
+/// zelfde lettertype, grootte en richting, regelmatige regelafstand en horizontaal
+/// overlappend (links, gecentreerd of rechts uitgelijnd).
+pub fn paragraph(lines: &[TextLine], index: usize) -> Vec<usize> {
+    let Some(me) = lines.get(index).and_then(placement) else { return vec![index] };
+    let kin: Vec<(usize, Placement)> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.font == lines[index].font)
+        .filter_map(|(i, l)| placement(l).map(|p| (i, p)))
+        .filter(|(_, p)| dot(p.up, me.up) > 0.995 && (p.height - me.height).abs() < 0.1 * me.height)
+        .collect();
+    let mut leading: Option<f32> = None;
+    let mut result = vec![index];
+    // Eerst omlaag, dan omhoog: telkens de dichtstbijzijnde passende regel.
+    for down in [true, false] {
+        let mut current = index;
+        loop {
+            let cur = kin.iter().find(|(i, _)| *i == current).map(|(_, p)| p).expect("regel in eigen groep");
+            let next = kin
+                .iter()
+                .filter(|(i, _)| !result.contains(i))
+                .filter_map(|(i, p)| {
+                    let gap = if down { cur.baseline - p.baseline } else { p.baseline - cur.baseline };
+                    let overlap = p.from.min(p.to) < cur.from.max(cur.to) && cur.from.min(cur.to) < p.from.max(p.to);
+                    let fits = gap > 0.5 * me.height
+                        && gap < 1.9 * me.height
+                        && overlap
+                        && leading.is_none_or(|l| (gap - l).abs() < 0.2 * l);
+                    fits.then_some((*i, gap))
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            let Some((i, gap)) = next else { break };
+            leading.get_or_insert(gap);
+            if down {
+                result.push(i);
+            } else {
+                result.insert(0, i);
+            }
+            current = i;
+        }
+    }
+    // Van boven naar beneden.
+    result.sort_by(|a, b| {
+        let (pa, pb) = (placement(&lines[*a]), placement(&lines[*b]));
+        let (ya, yb) = (pa.map_or(0.0, |p| p.baseline), pb.map_or(0.0, |p| p.baseline));
+        yb.total_cmp(&ya)
+    });
+    result
+}
+
+/// Zoekt `target` terug na een eerdere wijziging: zelfde tekst op dezelfde plek.
+fn refind(doc: &Document, page_index: usize, target: &TextLine) -> Result<TextLine> {
+    text_lines(doc, page_index)?
+        .into_iter()
+        .find(|l| l.text == target.text && len2(sub2(l.quad[0], target.quad[0])) < 0.5)
+        .ok_or_else(|| anyhow!(t("err.text_stale")))
+}
+
+/// Vervangt de regels van een alinea door `new_text` (regels gescheiden door `\n`).
+/// Ongewijzigde regels blijven onaangeroerd, lege regels verdwijnen, en extra regels
+/// komen eronder met dezelfde stijl en regelafstand.
+pub fn replace_block(doc: &mut Document, page_index: usize, block: &[TextLine], new_text: &str) -> Result<Replaced> {
+    let last = block.last().ok_or_else(|| anyhow!(t("err.text_stale")))?;
+    let new_lines: Vec<&str> = new_text.split('\n').map(|l| l.trim_end_matches('\r')).collect();
+    let pid = page_id(doc, page_index)?;
+
+    // Stijl van de laatste regel en de regelafstand, vóór er iets verandert. De regel
+    // op positie terugzoeken: na een eerdere bewerking kloppen de byteposities niet meer.
+    let last = &refind(doc, page_index, last)?;
+    let (style, seen) = {
+        let (data, _) = page_content(doc, pid)?;
+        let mut analysis = analyse(doc, pid, &data);
+        let line = analysis
+            .lines
+            .iter()
+            .find(|l| l.fragments[0].range.0 == last.key && l.raw.trim() == last.text)
+            .ok_or_else(|| anyhow!(t("err.text_stale")))?;
+        let style = line.fragments[0].clone();
+        let seen = analysis.seen.remove(&style.font).unwrap_or_default();
+        (style, seen)
+    };
+    let me = placement(last).ok_or_else(|| anyhow!(t("err.text_stale")))?;
+    let size = len2((style.matrix[2], style.matrix[3]));
+    let spacings: Vec<f32> = block
+        .windows(2)
+        .filter_map(|w| Some(placement(&w[0])?.baseline - placement(&w[1])?.baseline))
+        .filter(|g| *g > 0.0)
+        .collect();
+    let leading = if spacings.is_empty() {
+        1.2 * size
+    } else {
+        (spacings.iter().sum::<f32>() / spacings.len() as f32).clamp(0.8 * size, 3.0 * size)
+    };
+
+    let mut outcome = Replaced::OriginalFont;
+    // Bestaande regels: wijzigen of leegmaken.
+    for (i, old) in block.iter().enumerate() {
+        let new = new_lines.get(i).copied().unwrap_or("").trim();
+        if new == old.text {
+            continue;
+        }
+        let current = refind(doc, page_index, old)?;
+        if replace_line(doc, page_index, &current, new)? == Replaced::SubstituteFont {
+            outcome = Replaced::SubstituteFont;
+        }
+    }
+
+    // Nieuwe regels onder de laatste, in dezelfde stijl.
+    let extra: Vec<(f32, &str)> = new_lines
+        .iter()
+        .enumerate()
+        .skip(block.len())
+        .filter(|(_, l)| !l.trim().is_empty())
+        .map(|(k, l)| ((k + 1 - block.len()) as f32 * leading, l.trim_end()))
+        .collect();
+    if extra.is_empty() {
+        return Ok(outcome);
+    }
+    let fonts = doc.get_page_fonts(pid).unwrap_or_default();
+    let font_dict = fonts.get(&style.font).ok_or_else(|| anyhow!(t("err.font_missing")))?;
+    let font = load_font(doc, font_dict);
+    let gap = DEFAULT_SPACE;
+    let encoded: Option<Vec<Vec<Piece>>> =
+        extra.iter().map(|(_, text)| encode_in_font(&font, Some(&seen), text, gap)).collect();
+    let original_name = font.name.clone();
+    let font_ref = page_font_ref(doc, pid, &style.font);
+
+    let [a, b, c, d, e, f] = style.matrix;
+    let mut content = if style.color.is_empty() { b"0 g ".to_vec() } else { style.color.clone() };
+    let font_id = match (encoded, font_ref) {
+        (Some(lines), Some(id)) => {
+            for ((offset, _), pieces) in extra.iter().zip(lines) {
+                let (x, y) = (e - me.up.0 * offset, f - me.up.1 * offset);
+                let mut body = String::from("[");
+                for piece in &pieces {
+                    match piece {
+                        Piece::Codes(codes) => body.push_str(&hex(codes)),
+                        Piece::Gap(g) => body.push_str(&format!("{:.1}", -g)),
+                    }
+                }
+                body.push_str("] TJ");
+                content.extend_from_slice(
+                    format!("BT {a:.4} {b:.4} {c:.4} {d:.4} {x:.3} {y:.3} Tm /PkF{} 1 Tf {body} ET\n", id.0).as_bytes(),
+                );
+            }
+            id
+        }
+        _ => {
+            outcome = Replaced::SubstituteFont;
+            let id = doc.add_object(standard_font(&original_name));
+            for (offset, text) in &extra {
+                let (x, y) = (e - me.up.0 * offset, f - me.up.1 * offset);
+                content.extend_from_slice(
+                    format!("BT {a:.4} {b:.4} {c:.4} {d:.4} {x:.3} {y:.3} Tm /PkF{} 1 Tf ", id.0).as_bytes(),
+                );
+                content.extend(content_string(text)?);
+                content.extend_from_slice(b" Tj ET\n");
+            }
+            id
+        }
+    };
+    overlay(doc, pid, content, font_id, None, false)?;
+    Ok(outcome)
+}
+
+/// Het object van een lettertype uit de paginabronnen; een direct opgenomen
+/// lettertype wordt een eigen object, zodat het onder een nieuwe naam bruikbaar is.
+fn page_font_ref(doc: &mut Document, pid: ObjectId, name: &[u8]) -> Option<ObjectId> {
+    let fonts = doc.get_page_fonts(pid).ok()?;
+    let dict: Dictionary = (*fonts.get(name)?).clone();
+    let reference = doc.get_page_resources(pid).ok().and_then(|(inline, ids)| {
+        let mut dicts: Vec<&Dictionary> = inline.into_iter().collect();
+        dicts.extend(ids.iter().filter_map(|id| doc.get_dictionary(*id).ok()));
+        dicts.iter().find_map(|res| {
+            let fonts = match res.get(b"Font").ok()? {
+                Object::Reference(id) => doc.get_dictionary(*id).ok()?,
+                Object::Dictionary(d) => d,
+                _ => return None,
+            };
+            fonts.get(name).ok()?.as_reference().ok()
+        })
+    });
+    Some(reference.unwrap_or_else(|| doc.add_object(dict)))
 }

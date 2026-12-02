@@ -100,12 +100,20 @@ enum Dialog {
     PageNumbers(String),
     Extract { from: usize, to: usize },
     Text { page: usize, kind: AnnotKind, rect: [f32; 4], text: String },
-    EditText { page: usize, line: TextLine, text: String },
     Unsaved(After),
     Error(String),
     About,
     Update(updater::Available),
     Restart,
+}
+
+/// Een alinea die op de pagina zelf bewerkt wordt, zoals in een tekstverwerker.
+struct InlineEdit {
+    page: usize,
+    block: Vec<TextLine>,
+    original: String,
+    text: String,
+    focused: bool,
 }
 
 enum Drag {
@@ -145,7 +153,7 @@ enum Action {
     AddAnnot(usize, NewAnnot),
     DeleteAnnot(usize, lopdf::ObjectId),
     MoveImage(usize, lopdf::ObjectId, [f32; 4]),
-    ReplaceText(usize, TextLine, String),
+    ReplaceBlock(usize, Vec<TextLine>, String),
     Search,
     GoTo(usize),
     Zoom(f32),
@@ -191,6 +199,7 @@ pub struct PerkamentApp {
     kept: Vec<usize>,
     thumb_follow: Option<usize>,
     drag: Drag,
+    inline: Option<InlineEdit>,
     dialog: Option<Dialog>,
     status: String,
     title: String,
@@ -249,6 +258,7 @@ impl PerkamentApp {
             kept: Vec::new(),
             thumb_follow: None,
             drag: Drag::None,
+            inline: None,
             dialog: None,
             status: t("st.start").into(),
             title: String::new(),
@@ -320,8 +330,9 @@ impl PerkamentApp {
         doc.textures.clear();
         doc.pending.clear();
         doc.failed.clear();
-        // Een lopende sleepactie verwijst naar de oude indeling.
+        // Een lopende sleepactie of bewerking verwijst naar de oude indeling.
         self.drag = Drag::None;
+        self.inline = None;
         self.kept.clear();
         doc.texts = None;
         doc.lines.clear();
@@ -623,10 +634,10 @@ impl PerkamentApp {
             Action::DeleteAnnot(page, id) => {
                 self.mutate(t("st.annot_deleted"), |d| pdfops::delete_annotation(d, page, id));
             }
-            Action::ReplaceText(page, line, text) => {
+            Action::ReplaceBlock(page, block, text) => {
                 let mut outcome = Replaced::OriginalFont;
                 self.mutate(t("st.text_changed"), |d| {
-                    outcome = textedit::replace_line(d, page, &line, &text)?;
+                    outcome = textedit::replace_block(d, page, &block, &text)?;
                     Ok(())
                 });
                 if outcome == Replaced::SubstituteFont && self.dialog.is_none() {
@@ -1055,6 +1066,13 @@ impl PerkamentApp {
     }
 
     fn pages(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        if self.tool != Tool::EditText {
+            if let Some(edit) = self.inline.take() {
+                if edit.text != edit.original {
+                    actions.push(Action::ReplaceBlock(edit.page, edit.block, edit.text));
+                }
+            }
+        }
         let Some(doc) = &mut self.doc else { return };
         if !doc.geoms_ready || doc.geoms.is_empty() {
             ui.centered_and_justified(|ui| ui.spinner());
@@ -1204,7 +1222,17 @@ impl PerkamentApp {
                 self.drag = Drag::None;
                 let accent = ui.visuals().selection.bg_fill;
                 let hover = response.hover_pos();
-                let mut clicked = None;
+                let to_view = |g: &PageGeom, page_origin: Pos2, quad: &[(f32, f32); 4]| -> Vec<Pos2> {
+                    quad.iter()
+                        .map(|&(x, y)| {
+                            let (vx, vy) = g.pdf_to_view(x, y);
+                            page_origin + Vec2::new(vx, vy) * zoom
+                        })
+                        .collect()
+                };
+                let mut clicked: Option<(usize, Vec<TextLine>)> = None;
+                let mut clicked_page = false;
+                let mut editor: Option<(Rect, f32)> = None;
                 for (i, local) in rects.iter().enumerate() {
                     if !viewport.intersects(*local) {
                         continue;
@@ -1215,32 +1243,93 @@ impl PerkamentApp {
                         .lines
                         .entry(i)
                         .or_insert_with(|| textedit::text_lines(&doc.pdf, i).unwrap_or_default());
-                    for line in lines.iter() {
-                        let points: Vec<Pos2> = line
-                            .quad
-                            .iter()
-                            .map(|&(x, y)| {
-                                let (vx, vy) = g.pdf_to_view(x, y);
-                                page_origin + Vec2::new(vx, vy) * zoom
-                            })
-                            .collect();
-                        let hovered = hover.is_some_and(|p| Rect::from_points(&points).expand(1.0).contains(p));
-                        let stroke = Stroke::new(if hovered { 2.0 } else { 1.0 }, accent.gamma_multiply(if hovered { 1.0 } else { 0.45 }));
-                        if hovered {
-                            painter.add(egui::Shape::convex_polygon(points.clone(), accent.gamma_multiply(0.15), Stroke::NONE));
-                            if response.clicked() {
-                                clicked = Some((i, line.clone()));
-                            }
+                    let shapes: Vec<Vec<Pos2>> = lines.iter().map(|l| to_view(&g, page_origin, &l.quad)).collect();
+                    // De alinea onder de muis oplichten, zoals een tekstverwerker hem zou selecteren.
+                    let hovered = hover.and_then(|p| shapes.iter().position(|pts| Rect::from_points(pts).expand(1.0).contains(p)));
+                    let group = hovered.map(|h| textedit::paragraph(lines, h)).unwrap_or_default();
+                    for (k, pts) in shapes.iter().enumerate() {
+                        let lit = group.contains(&k);
+                        if lit {
+                            painter.add(egui::Shape::convex_polygon(pts.clone(), accent.gamma_multiply(0.15), Stroke::NONE));
                         }
-                        painter.add(egui::Shape::closed_line(points, stroke));
+                        let stroke = Stroke::new(if lit { 2.0 } else { 1.0 }, accent.gamma_multiply(if lit { 1.0 } else { 0.45 }));
+                        painter.add(egui::Shape::closed_line(pts.clone(), stroke));
+                    }
+                    if response.clicked() && hover.is_some_and(|p| local.translate(origin).contains(p)) {
+                        clicked_page = true;
+                        if !group.is_empty() {
+                            clicked = Some((i, group.iter().map(|&k| lines[k].clone()).collect()));
+                        }
+                    }
+                    if let Some(edit) = self.inline.as_ref().filter(|e| e.page == i) {
+                        let pts: Vec<Pos2> = edit.block.iter().flat_map(|l| to_view(&g, page_origin, &l.quad)).collect();
+                        let height = edit.block[0].quad[0];
+                        let top = edit.block[0].quad[3];
+                        let line_h = ((top.0 - height.0).powi(2) + (top.1 - height.1).powi(2)).sqrt() / 1.06 * zoom;
+                        editor = Some((Rect::from_points(&pts).expand(3.0), line_h.clamp(9.0, 48.0)));
                     }
                 }
                 if hover.is_some() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
                 }
-                if let Some((page, line)) = clicked {
-                    let text = line.text.clone();
-                    self.dialog = Some(Dialog::EditText { page, line, text });
+
+                // Klikken naast de bewerking legt die vast; klikken op een alinea opent die.
+                if clicked_page {
+                    if let Some(edit) = self.inline.take() {
+                        if edit.text != edit.original {
+                            actions.push(Action::ReplaceBlock(edit.page, edit.block, edit.text));
+                        }
+                    }
+                    if let Some((page, block)) = clicked {
+                        let text = block.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
+                        self.inline = Some(InlineEdit { page, block, original: text.clone(), text, focused: false });
+                    }
+                }
+
+                if let (Some((rect, font_px)), Some(edit)) = (editor, self.inline.as_mut()) {
+                    let mut apply = false;
+                    let mut cancel = false;
+                    egui::Area::new(egui::Id::unique("inline-edit"))
+                        .order(egui::Order::Foreground)
+                        .fixed_pos(rect.min)
+                        .show(ui.ctx(), |ui| {
+                            egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(4)).show(ui, |ui| {
+                                // Voor de TextEdit: anders wordt Cmd/Ctrl+Enter ook een nieuwe regel.
+                                apply = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter));
+                                cancel = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
+                                let rows = edit.text.lines().count().max(1);
+                                let field = ui.add(
+                                    egui::TextEdit::multiline(&mut edit.text)
+                                        .font(egui::FontId::proportional(font_px))
+                                        .desired_width(rect.width().max(260.0))
+                                        .desired_rows(rows)
+                                        .lock_focus(true),
+                                );
+                                if !edit.focused {
+                                    field.request_focus();
+                                    edit.focused = true;
+                                }
+                                ui.horizontal(|ui| {
+                                    if ui.button(t("btn.apply")).clicked() {
+                                        apply = true;
+                                    }
+                                    if ui.button(t("btn.cancel")).clicked() {
+                                        cancel = true;
+                                    }
+                                    let key = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+                                    ui.weak(tf("edit.inline_hint", &[("key", key)]));
+                                });
+                            });
+                        });
+                    if apply {
+                        if let Some(edit) = self.inline.take() {
+                            if edit.text != edit.original {
+                                actions.push(Action::ReplaceBlock(edit.page, edit.block, edit.text));
+                            }
+                        }
+                    } else if cancel {
+                        self.inline = None;
+                    }
                 }
                 return;
             }
@@ -1559,27 +1648,6 @@ impl PerkamentApp {
                                 points: vec![],
                             };
                             actions.push(Action::AddAnnot(*page, annot));
-                            return true;
-                        }
-                        ui.button(t("btn.cancel")).clicked()
-                    })
-                    .inner
-                });
-            }
-            Dialog::EditText { page, line, text } => {
-                keep = window(t("dlg.edit_text"), &mut |ui| {
-                    let edit = ui.add(egui::TextEdit::singleline(text).desired_width(460.0));
-                    if !edit.has_focus() && *text == line.text {
-                        edit.request_focus();
-                    }
-                    let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                    ui.weak(t("edit.hint"));
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.button(t("btn.apply")).clicked() || enter {
-                            if *text != line.text {
-                                actions.push(Action::ReplaceText(*page, line.clone(), text.clone()));
-                            }
                             return true;
                         }
                         ui.button(t("btn.cancel")).clicked()
