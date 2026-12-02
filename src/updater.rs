@@ -160,18 +160,77 @@ fn install_target() -> Result<PathBuf, String> {
     }
 }
 
-/// Haalt één bestand uit een zip-archief en schrijft het naar `dest`.
-fn extract_file(archive: &[u8], name: &str, dest: &Path) -> Result<(), String> {
+/// Haalt één bestand uit een zip-archief, in het geheugen.
+fn zip_entry(archive: &[u8], name: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read;
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive)).map_err(|_| t("upd.bad_archive").to_string())?;
-    let mut entry = zip.by_name(name).map_err(|_| t("upd.bad_archive").to_string())?;
-    let mut file = std::fs::File::create(dest).map_err(|e| e.to_string())?;
-    std::io::copy(&mut entry, &mut file).map_err(|e| e.to_string())?;
-    file.sync_all().map_err(|e| e.to_string())
+    let entry = zip.by_name(name).map_err(|_| t("upd.bad_archive").to_string())?;
+    let mut out = Vec::new();
+    entry.take(MAX_DOWNLOAD + 1).read_to_end(&mut out).map_err(|_| t("upd.bad_archive").to_string())?;
+    if out.is_empty() || out.len() as u64 > MAX_DOWNLOAD {
+        return Err(t("upd.bad_archive").to_string());
+    }
+    Ok(out)
+}
+
+/// Probeert een bestandsbewerking een paar keer: een virusscanner of de
+/// zoekindex houdt een nieuw of net vrijgegeven bestand vaak even vast.
+fn with_retries<T>(step: &str, mut f: impl FnMut() -> std::io::Result<T>) -> Result<T, String> {
+    let mut wait = std::time::Duration::from_millis(100);
+    for attempt in 1.. {
+        match f() {
+            Ok(v) => return Ok(v),
+            Err(e) if attempt < 8 => {
+                crate::diag::log(format!("update: {step} mislukt (poging {attempt}): {e}"));
+                std::thread::sleep(wait);
+                wait = (wait * 2).min(std::time::Duration::from_secs(2));
+            }
+            Err(e) => {
+                crate::diag::log(format!("update: {step} definitief mislukt: {e}"));
+                return Err(format!("{step}: {e}"));
+            }
+        }
+    }
+    unreachable!()
+}
+
+/// Zet de nieuwe versie op de plaats van de oude: de oude opzij (ook een draaiend
+/// programma mag hernoemd worden), de nieuwe erop, en bij een fout de oude terug.
+fn swap(target: &Path, write_new: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+    let parent = target.parent().ok_or("no parent directory")?;
+    let old = parent.join(format!(".perkament-old-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&old);
+    let _ = std::fs::remove_file(&old);
+    with_retries(t("upd.step_aside"), || std::fs::rename(target, &old))?;
+    if let Err(e) = write_new(target) {
+        let _ = std::fs::remove_dir_all(target);
+        let _ = std::fs::remove_file(target);
+        let _ = with_retries(t("upd.step_restore"), || std::fs::rename(&old, target));
+        return Err(e);
+    }
+    // Op Windows is het draaiende programma niet te verwijderen; dat ruimt de volgende start op.
+    let _ = std::fs::remove_dir_all(&old);
+    let _ = std::fs::remove_file(&old);
+    Ok(())
 }
 
 /// Pakt het releasebestand uit en zet de nieuwe versie op de plaats van de oude.
 fn replace(archive: &[u8]) -> Result<(), String> {
     let target = install_target()?;
+    crate::diag::log(format!("update: installeren naar {}", target.display()));
+    if cfg!(windows) {
+        // Rechtstreeks op de eindplek schrijven. Een nieuw .exe-bestand eerst ergens
+        // anders neerzetten en dan verplaatsen mislukt vaak: Windows Defender houdt het
+        // na het schrijven even open om te scannen ("Toegang geweigerd").
+        let program = zip_entry(archive, "perkament.exe")?;
+        return swap(&target, |target| {
+            with_retries(t("upd.step_write"), || {
+                let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(target)?;
+                std::io::Write::write_all(&mut file, &program)?;
+                file.sync_all()
+            })
+        });
+    }
     let parent = target.parent().ok_or("no parent directory")?;
     // Uitpakken naast het doel, zodat verplaatsen binnen hetzelfde volume blijft.
     let work = parent.join(format!(".perkament-update-{}", std::process::id()));
@@ -185,12 +244,6 @@ fn replace(archive: &[u8]) -> Result<(), String> {
         let fresh = if cfg!(target_os = "macos") {
             run(Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(&packed).arg(&out))?;
             out.join("Perkament.app")
-        } else if cfg!(windows) {
-            // Zelf uitpakken: PowerShell's Expand-Archive kan niet met paden als
-            // \\?\C:\..., en dat is wat canonicalize() op Windows teruggeeft.
-            let fresh = out.join("perkament.exe");
-            extract_file(archive, "perkament.exe", &fresh)?;
-            fresh
         } else {
             run(Command::new("tar").arg("-xzf").arg(&packed).arg("-C").arg(&out))?;
             out.join("perkament")
@@ -198,20 +251,7 @@ fn replace(archive: &[u8]) -> Result<(), String> {
         if !fresh.exists() {
             return Err(t("upd.bad_archive").to_string());
         }
-        // De oude versie opzij zetten (ook een draaiend programma mag hernoemd worden),
-        // de nieuwe op zijn plaats, en bij een fout de oude terugzetten.
-        let old = parent.join(format!(".perkament-old-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&old);
-        let _ = std::fs::remove_file(&old);
-        std::fs::rename(&target, &old).map_err(|e| e.to_string())?;
-        if let Err(e) = std::fs::rename(&fresh, &target) {
-            let _ = std::fs::rename(&old, &target);
-            return Err(e.to_string());
-        }
-        // Op Windows is het draaiende programma niet te verwijderen; dat ruimt de volgende start op.
-        let _ = std::fs::remove_dir_all(&old);
-        let _ = std::fs::remove_file(&old);
-        Ok(())
+        swap(&target, |target| with_retries(t("upd.step_write"), || std::fs::rename(&fresh, target)))
     })();
     let _ = std::fs::remove_dir_all(&work);
     result
@@ -292,7 +332,7 @@ mod tests {
     const TEST_SIG: &str = "untrusted comment: signature from minisign secret key\nRUSOMHFVI1sG+NYHvn8SMqFcbjQYoiCfpH+Guccm5RWZqCCxOdwBPYN3gJHot5TlS5qBceBUvETmjRMgLhpo1Q9ik8+MpGmaCw4=\ntrusted comment: timestamp:1794312222\tfile:msg\thashed\naIXxhoRgcRFOnq3eZ9WF+VMQPUz9FyzMLNzgXcEoL6Nx71M39WGY53yEEy5ahn3z2RKmmZsKsVaT7ypip93fDw==\n";
 
     #[test]
-    fn extracts_the_program_from_the_release_zip() {
+    fn reads_the_program_from_the_release_zip() {
         use std::io::Write;
         let mut buf = std::io::Cursor::new(Vec::new());
         let mut writer = zip::ZipWriter::new(&mut buf);
@@ -302,13 +342,29 @@ mod tests {
         writer.finish().unwrap();
         let archive = buf.into_inner();
 
-        let dir = std::env::temp_dir().join(format!("perkament-extract-{}", std::process::id()));
+        assert_eq!(zip_entry(&archive, "perkament.exe").unwrap(), b"MZ fake program ".repeat(1000));
+        assert!(zip_entry(&archive, "anders.exe").is_err());
+        assert!(zip_entry(b"geen zip", "perkament.exe").is_err());
+    }
+
+    #[test]
+    fn swap_puts_the_new_version_in_place_and_rolls_back_on_failure() {
+        let dir = std::env::temp_dir().join(format!("perkament-swap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let dest = dir.join("perkament.exe");
-        extract_file(&archive, "perkament.exe", &dest).unwrap();
-        assert_eq!(std::fs::read(&dest).unwrap(), b"MZ fake program ".repeat(1000));
-        assert!(extract_file(&archive, "anders.exe", &dir.join("x")).is_err());
-        assert!(extract_file(b"geen zip", "perkament.exe", &dir.join("y")).is_err());
+        let target = dir.join("perkament.exe");
+        std::fs::write(&target, b"oud").unwrap();
+        swap(&target, |t| std::fs::write(t, b"nieuw").map_err(|e| e.to_string())).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"nieuw");
+        // Mislukt het schrijven halverwege, dan staat de vorige versie er weer.
+        let err = swap(&target, |t| {
+            std::fs::write(t, b"half").unwrap();
+            Err("schijf vol".into())
+        });
+        assert!(err.is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"nieuw");
+        let leftovers = std::fs::read_dir(&dir).unwrap().count();
+        assert_eq!(leftovers, 1, "geen resten naast het programma");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
