@@ -199,6 +199,8 @@ pub struct PerkamentApp {
     kept: Vec<usize>,
     thumb_follow: Option<usize>,
     drag: Drag,
+    /// Opmerking die met de hand is aangeklikt: (pagina, object).
+    selected: Option<(usize, lopdf::ObjectId)>,
     inline: Option<InlineEdit>,
     dialog: Option<Dialog>,
     status: String,
@@ -258,6 +260,7 @@ impl PerkamentApp {
             kept: Vec::new(),
             thumb_follow: None,
             drag: Drag::None,
+            selected: None,
             inline: None,
             dialog: None,
             status: t("st.start").into(),
@@ -332,6 +335,7 @@ impl PerkamentApp {
         doc.failed.clear();
         // Een lopende sleepactie of bewerking verwijst naar de oude indeling.
         self.drag = Drag::None;
+        self.selected = None;
         self.inline = None;
         self.kept.clear();
         doc.texts = None;
@@ -1141,7 +1145,8 @@ impl PerkamentApp {
         let tool = if fresh { self.tool } else { Tool::Hand };
         let color = self.color;
         let ppp = ui.ctx().pixels_per_point();
-        let sense = if tool == Tool::Hand { Sense::hover() } else { Sense::click_and_drag() };
+        // Met de hand alleen klikken (opmerkingen selecteren), zodat slepen blijft scrollen.
+        let sense = if tool == Tool::Hand { Sense::click() } else { Sense::click_and_drag() };
 
         area.show_viewport(ui, |ui, viewport| {
             let (outer, response) = ui.allocate_exact_size(content, sense);
@@ -1216,6 +1221,67 @@ impl PerkamentApp {
 
             if tool == Tool::Hand {
                 self.drag = Drag::None;
+                // Opmerkingen, tekstvakken en afbeeldingen aanwijzen, selecteren en verwijderen.
+                let accent = ui.visuals().selection.bg_fill;
+                let annots: Vec<(usize, lopdf::ObjectId, Rect)> = doc
+                    .annots
+                    .iter()
+                    .filter(|a| a.page < doc.geoms.len() && a.page < rects.len() && a.rect[2] > a.rect[0] && a.rect[3] > a.rect[1])
+                    .map(|a| {
+                        let g = doc.geoms[a.page];
+                        let page_origin = rects[a.page].translate(origin).min;
+                        let (p, q) = (g.pdf_to_view(a.rect[0], a.rect[1]), g.pdf_to_view(a.rect[2], a.rect[3]));
+                        let r = Rect::from_two_pos(Pos2::new(p.0, p.1), Pos2::new(q.0, q.1));
+                        (a.page, a.id, Rect::from_min_max(page_origin + r.min.to_vec2() * zoom, page_origin + r.max.to_vec2() * zoom))
+                    })
+                    .collect();
+                // De bovenste (laatst getekende) eerst.
+                let under = |p: Pos2| annots.iter().rev().find(|(_, _, r)| r.expand(2.0).contains(p)).map(|(pg, id, _)| (*pg, *id));
+                let hovered = response.hover_pos().and_then(under);
+                if self.selected.is_some_and(|sel| !annots.iter().any(|(pg, id, _)| (*pg, *id) == sel)) {
+                    self.selected = None;
+                }
+                for (page, id, r) in &annots {
+                    let chosen = self.selected == Some((*page, *id));
+                    if chosen || hovered == Some((*page, *id)) {
+                        painter.rect_stroke(*r, 2.0, Stroke::new(if chosen { 2.0 } else { 1.0 }, accent), StrokeKind::Outside);
+                    }
+                }
+                if hovered.is_some() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if response.clicked() || response.secondary_clicked() {
+                    self.selected = response.interact_pointer_pos().and_then(under);
+                }
+                let mut delete = false;
+                if let Some((_, _, r)) = self.selected.and_then(|sel| annots.iter().find(|(pg, id, _)| (*pg, *id) == sel)) {
+                    if ui.clip_rect().intersects(*r) {
+                        egui::Area::new(egui::Id::unique("annot-actions"))
+                            .order(egui::Order::Foreground)
+                            .fixed_pos(r.right_top() + Vec2::new(6.0, -4.0))
+                            .show(ui.ctx(), |ui| {
+                                egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(3)).show(ui, |ui| {
+                                    if ui.button(t("side.delete")).on_hover_text(t("annot.delete_tip")).clicked() {
+                                        delete = true;
+                                    }
+                                });
+                            });
+                    }
+                }
+                if self.selected.is_some() && !ui.ctx().text_edit_focused() {
+                    let (del, esc) = ui.input(|i| {
+                        (i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace), i.key_pressed(Key::Escape))
+                    });
+                    delete |= del;
+                    if esc {
+                        self.selected = None;
+                    }
+                }
+                if delete {
+                    if let Some((page, id)) = self.selected.take() {
+                        actions.push(Action::DeleteAnnot(page, id));
+                    }
+                }
                 return;
             }
             if tool == Tool::EditText {

@@ -137,7 +137,7 @@ static STRINGS: &[(&str, [&str; 5])] = &[
     ("tb.open", ["Openen", "Open", "Öffnen", "Ouvrir", "Abrir"]),
     ("tb.save", ["Opslaan", "Save", "Speichern", "Enregistrer", "Guardar"]),
     ("tool.hand", ["Hand", "Hand", "Hand", "Main", "Mano"]),
-    ("tool.hand.tip", ["Slepen om te scrollen", "Drag to scroll", "Ziehen zum Scrollen", "Faire glisser pour défiler", "Arrastra para desplazarte"]),
+    ("tool.hand.tip", ["Slepen om te scrollen. Klik op een opmerking, tekstvak of afbeelding om die te selecteren en te verwijderen.", "Drag to scroll. Click a comment, text box or image to select and delete it.", "Ziehen zum Scrollen. Auf einen Kommentar, ein Textfeld oder ein Bild klicken, um es auszuwählen und zu löschen.", "Faire glisser pour défiler. Cliquez sur un commentaire, une zone de texte ou une image pour la sélectionner et la supprimer.", "Arrastra para desplazarte. Haz clic en un comentario, cuadro de texto o imagen para seleccionarlo y eliminarlo."]),
     ("tool.edit", ["Bewerken", "Edit", "Bearbeiten", "Modifier", "Editar"]),
     ("tool.edit.tip", ["Klik op tekst om de alinea op de pagina te bewerken; Enter voegt een regel toe", "Click text to edit the paragraph on the page; Enter adds a line", "Auf Text klicken, um den Absatz auf der Seite zu bearbeiten; Enter fügt eine Zeile hinzu", "Cliquez sur du texte pour modifier le paragraphe sur la page ; Entrée ajoute une ligne", "Haz clic en un texto para editar el párrafo en la página; Intro añade una línea"]),
     ("tool.highlight", ["Markeren", "Highlight", "Markieren", "Surligner", "Resaltar"]),
@@ -172,6 +172,7 @@ static STRINGS: &[(&str, [&str; 5])] = &[
     ("side.results", ["{n} resultaten", "{n} results", "{n} Treffer", "{n} résultats", "{n} resultados"]),
     ("side.no_comments", ["Nog geen opmerkingen. Kies een gereedschap in de werkbalk.", "No comments yet. Pick a tool in the toolbar.", "Noch keine Kommentare. Wähle ein Werkzeug in der Symbolleiste.", "Aucun commentaire pour l'instant. Choisissez un outil dans la barre d'outils.", "Aún no hay comentarios. Elige una herramienta en la barra."]),
     ("side.delete", ["Verwijder", "Delete", "Löschen", "Supprimer", "Eliminar"]),
+    ("annot.delete_tip", ["Of druk op Delete of Backspace", "Or press Delete or Backspace", "Oder Entf oder Rücktaste drücken", "Ou appuyez sur Suppr ou Retour arrière", "O pulsa Supr o Retroceso"]),
     ("page.abbr", ["p. {n}", "p. {n}", "S. {n}", "p. {n}", "pág. {n}"]),
 
     // Startscherm en paginaweergave
