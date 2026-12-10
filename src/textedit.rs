@@ -13,8 +13,8 @@
 
 use crate::i18n::t;
 use crate::pdfops::{content_string, overlay, page_id, page_ids, text_width};
-use anyhow::{anyhow, bail, Result};
-use lopdf::{dictionary, Dictionary, Document, Encoding, Object, ObjectId, Stream};
+use anyhow::{Result, anyhow, bail};
+use lopdf::{Dictionary, Document, Encoding, Object, ObjectId, Stream, dictionary};
 use std::collections::HashMap;
 
 type Matrix = [f32; 6];
@@ -86,7 +86,11 @@ impl Lexer<'_> {
             if is_space(b) {
                 self.pos += 1;
             } else if b == b'%' {
-                while self.data.get(self.pos).is_some_and(|&c| c != b'\n' && c != b'\r') {
+                while self
+                    .data
+                    .get(self.pos)
+                    .is_some_and(|&c| c != b'\n' && c != b'\r')
+                {
                     self.pos += 1;
                 }
             } else {
@@ -97,7 +101,11 @@ impl Lexer<'_> {
 
     fn regular(&mut self) -> &[u8] {
         let start = self.pos;
-        while self.data.get(self.pos).is_some_and(|&b| !is_space(b) && !is_delimiter(b)) {
+        while self
+            .data
+            .get(self.pos)
+            .is_some_and(|&b| !is_space(b) && !is_delimiter(b))
+        {
             self.pos += 1;
         }
         &self.data[start..self.pos]
@@ -203,7 +211,9 @@ impl Lexer<'_> {
                         break;
                     }
                     if key == b"L" || key == b"Length" {
-                        length = std::str::from_utf8(&word).ok().and_then(|w| w.parse::<usize>().ok());
+                        length = std::str::from_utf8(&word)
+                            .ok()
+                            .and_then(|w| w.parse::<usize>().ok());
                     }
                 }
             }
@@ -218,7 +228,9 @@ impl Lexer<'_> {
         let data = self.data;
         let ends_here = |at: usize| {
             data.get(at..at + 2) == Some(b"EI".as_slice())
-                && data.get(at + 2).is_none_or(|&b| is_space(b) || is_delimiter(b))
+                && data
+                    .get(at + 2)
+                    .is_none_or(|&b| is_space(b) || is_delimiter(b))
         };
         if let Some(len) = length {
             let mut at = self.pos.checked_add(len)?;
@@ -248,7 +260,10 @@ impl Lexer<'_> {
         }
         // Soepel met vormen als "--5" of "5-", die in het wild voorkomen.
         let negative = text.bytes().filter(|&b| b == b'-').count() % 2 == 1;
-        let digits: String = text.chars().filter(|c| c.is_ascii_digit() || *c == '.').collect();
+        let digits: String = text
+            .chars()
+            .filter(|c| c.is_ascii_digit() || *c == '.')
+            .collect();
         let value = digits.parse::<f32>().ok().filter(|v| v.is_finite())?;
         Some(if negative { -value } else { value })
     }
@@ -256,7 +271,9 @@ impl Lexer<'_> {
     /// Leest één operand of operator. `Ok(None)` aan het einde, `Err` bij iets onleesbaars.
     fn token(&mut self, depth: usize) -> Result<Option<Token>, ()> {
         self.skip_blank();
-        let Some(&b) = self.data.get(self.pos) else { return Ok(None) };
+        let Some(&b) = self.data.get(self.pos) else {
+            return Ok(None);
+        };
         let operand = match b {
             b'(' => Operand::Str(self.literal_string().ok_or(())?),
             b'<' if self.data.get(self.pos + 1) == Some(&b'<') => {
@@ -371,7 +388,12 @@ struct Font<'a> {
 }
 
 fn num(doc: &Document, obj: &Object) -> Option<f32> {
-    doc.dereference(obj).ok()?.1.as_float().ok().filter(|v| v.is_finite())
+    doc.dereference(obj)
+        .ok()?
+        .1
+        .as_float()
+        .ok()
+        .filter(|v| v.is_finite())
 }
 
 fn deref_dict<'a>(doc: &'a Document, obj: &'a Object) -> Option<&'a Dictionary> {
@@ -383,22 +405,36 @@ fn name_of<'a>(doc: &'a Document, dict: &'a Dictionary, key: &[u8]) -> Option<&'
 }
 
 fn is_subset(name: &str) -> bool {
-    name.len() > 7 && name.as_bytes()[6] == b'+' && name[..6].bytes().all(|b| b.is_ascii_uppercase())
+    name.len() > 7
+        && name.as_bytes()[6] == b'+'
+        && name[..6].bytes().all(|b| b.is_ascii_uppercase())
 }
 
 fn load_font<'a>(doc: &'a Document, dict: &'a Dictionary) -> Font<'a> {
-    let name = name_of(doc, dict, b"BaseFont").map(|n| String::from_utf8_lossy(n).into_owned()).unwrap_or_default();
+    let name = name_of(doc, dict, b"BaseFont")
+        .map(|n| String::from_utf8_lossy(n).into_owned())
+        .unwrap_or_default();
     let subtype = name_of(doc, dict, b"Subtype").unwrap_or_default();
     let has_to_unicode = dict.has(b"ToUnicode");
-    let descriptor = dict.get(b"FontDescriptor").ok().and_then(|o| deref_dict(doc, o));
-    let embedded =
-        descriptor.is_some_and(|fd| [b"FontFile".as_slice(), b"FontFile2", b"FontFile3"].iter().any(|k| fd.has(k)));
+    let descriptor = dict
+        .get(b"FontDescriptor")
+        .ok()
+        .and_then(|o| deref_dict(doc, o));
+    let embedded = descriptor.is_some_and(|fd| {
+        [b"FontFile".as_slice(), b"FontFile2", b"FontFile3"]
+            .iter()
+            .any(|k| fd.has(k))
+    });
     let mut font = Font {
         bold: name.contains("Bold"),
         name,
         encoding: dict.get_font_encoding(doc).ok(),
         two_byte: subtype == b"Type0",
-        first_char: dict.get(b"FirstChar").ok().and_then(|o| num(doc, o)).unwrap_or(0.0) as i64,
+        first_char: dict
+            .get(b"FirstChar")
+            .ok()
+            .and_then(|o| num(doc, o))
+            .unwrap_or(0.0) as i64,
         widths: Vec::new(),
         cid_widths: HashMap::new(),
         default_width: None,
@@ -407,7 +443,10 @@ fn load_font<'a>(doc: &'a Document, dict: &'a Dictionary) -> Font<'a> {
     };
 
     if font.two_byte {
-        let identity = matches!(name_of(doc, dict, b"Encoding"), Some(b"Identity-H") | Some(b"Identity-V"));
+        let identity = matches!(
+            name_of(doc, dict, b"Encoding"),
+            Some(b"Identity-H") | Some(b"Identity-V")
+        );
         // Zonder ToUnicode is de tekst niet te lezen; bij een andere CMap is de codebreedte onbekend.
         font.reliable = identity && has_to_unicode && font.encoding.is_some();
         font.restricted = true;
@@ -419,27 +458,47 @@ fn load_font<'a>(doc: &'a Document, dict: &'a Dictionary) -> Font<'a> {
             .and_then(|a| a.first())
             .and_then(|o| deref_dict(doc, o));
         if let Some(desc) = descendant {
-            font.default_width = Some(desc.get(b"DW").ok().and_then(|o| num(doc, o)).unwrap_or(1000.0));
-            let w = desc.get(b"W").ok().and_then(|o| doc.dereference(o).ok()).and_then(|(_, o)| o.as_array().ok());
+            font.default_width = Some(
+                desc.get(b"DW")
+                    .ok()
+                    .and_then(|o| num(doc, o))
+                    .unwrap_or(1000.0),
+            );
+            let w = desc
+                .get(b"W")
+                .ok()
+                .and_then(|o| doc.dereference(o).ok())
+                .and_then(|(_, o)| o.as_array().ok());
             let w = w.map(|v| v.as_slice()).unwrap_or_default();
             // Vormen: `c [w1 w2 …]` en `c_eerste c_laatste w`. Begrensd tegen vijandige invoer.
             let in_range = |v: &f32| (0.0..=65535.0).contains(v);
             let mut i = 0;
             while i < w.len() && font.cid_widths.len() < 70_000 {
-                let Some(first) = num(doc, &w[i]).filter(in_range) else { break };
+                let Some(first) = num(doc, &w[i]).filter(in_range) else {
+                    break;
+                };
                 let first = first as u32;
-                match w.get(i + 1).and_then(|o| doc.dereference(o).ok()).map(|(_, o)| o) {
+                match w
+                    .get(i + 1)
+                    .and_then(|o| doc.dereference(o).ok())
+                    .map(|(_, o)| o)
+                {
                     Some(Object::Array(list)) => {
                         for (k, item) in list.iter().take(65536).enumerate() {
                             if let Some(width) = num(doc, item) {
-                                font.cid_widths.insert(first.saturating_add(k as u32), width);
+                                font.cid_widths
+                                    .insert(first.saturating_add(k as u32), width);
                             }
                         }
                         i += 2;
                     }
                     Some(last) => {
                         let last = last.as_float().ok().filter(in_range);
-                        let (Some(last), Some(width)) = (last, w.get(i + 2).and_then(|o| num(doc, o))) else { break };
+                        let (Some(last), Some(width)) =
+                            (last, w.get(i + 2).and_then(|o| num(doc, o)))
+                        else {
+                            break;
+                        };
                         for cid in first..=(last as u32) {
                             font.cid_widths.insert(cid, width);
                         }
@@ -452,21 +511,33 @@ fn load_font<'a>(doc: &'a Document, dict: &'a Dictionary) -> Font<'a> {
         return font;
     }
 
-    if let Some(widths) =
-        dict.get(b"Widths").ok().and_then(|o| doc.dereference(o).ok()).and_then(|(_, o)| o.as_array().ok())
+    if let Some(widths) = dict
+        .get(b"Widths")
+        .ok()
+        .and_then(|o| doc.dereference(o).ok())
+        .and_then(|(_, o)| o.as_array().ok())
     {
         font.widths = widths.iter().map(|o| num(doc, o).unwrap_or(0.0)).collect();
-        font.default_width = descriptor.and_then(|d| d.get(b"MissingWidth").ok()).and_then(|o| num(doc, o));
+        font.default_width = descriptor
+            .and_then(|d| d.get(b"MissingWidth").ok())
+            .and_then(|o| num(doc, o));
     }
     let type3 = subtype == b"Type3";
     font.restricted = type3 || embedded || is_subset(&font.name);
     let symbolic = font.name.contains("Symbol") || font.name.contains("Dingbats");
     font.reliable = font.encoding.is_some()
         && (has_to_unicode
-            || match dict.get(b"Encoding").ok().and_then(|o| doc.dereference(o).ok()).map(|(_, o)| o) {
+            || match dict
+                .get(b"Encoding")
+                .ok()
+                .and_then(|o| doc.dereference(o).ok())
+                .map(|(_, o)| o)
+            {
                 Some(Object::Name(_)) => true,
                 // lopdf valt bij onleesbare /Differences stilletjes terug op StandardEncoding.
-                Some(Object::Dictionary(_)) => matches!(font.encoding, Some(Encoding::Differences(_))),
+                Some(Object::Dictionary(_)) => {
+                    matches!(font.encoding, Some(Encoding::Differences(_)))
+                }
                 // Geen /Encoding: alleen bij niet-ingesloten standaardletters is de codering bekend.
                 _ => !type3 && !embedded && !symbolic,
             });
@@ -489,7 +560,12 @@ impl Font<'_> {
     fn width(&self, code: &[u8]) -> f32 {
         let value = code.iter().fold(0u32, |acc, &b| (acc << 8) | b as u32);
         if self.two_byte {
-            return self.cid_widths.get(&value).copied().or(self.default_width).unwrap_or(1000.0);
+            return self
+                .cid_widths
+                .get(&value)
+                .copied()
+                .or(self.default_width)
+                .unwrap_or(1000.0);
         }
         let index = value as i64 - self.first_char;
         if index >= 0 {
@@ -509,7 +585,11 @@ impl Font<'_> {
         codes
             .chunks(self.step())
             .map(|code| {
-                let space = if !self.two_byte && code == [32] { word_space } else { 0.0 };
+                let space = if !self.two_byte && code == [32] {
+                    word_space
+                } else {
+                    0.0
+                };
                 self.width(code) / 1000.0 * size + char_space + space
             })
             .sum()
@@ -635,12 +715,24 @@ struct Line {
 }
 
 fn nums(operands: &[Operand]) -> Vec<f32> {
-    operands.iter().filter_map(|o| if let Operand::Num(v) = o { Some(*v) } else { None }).collect()
+    operands
+        .iter()
+        .filter_map(|o| {
+            if let Operand::Num(v) = o {
+                Some(*v)
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 fn analyse(doc: &Document, pid: ObjectId, data: &[u8]) -> Analysis {
     let font_dicts = doc.get_page_fonts(pid).unwrap_or_default();
-    let fonts: HashMap<&Vec<u8>, Font<'_>> = font_dicts.iter().map(|(k, d)| (k, load_font(doc, d))).collect();
+    let fonts: HashMap<&Vec<u8>, Font<'_>> = font_dicts
+        .iter()
+        .map(|(k, d)| (k, load_font(doc, d)))
+        .collect();
     let mut seen: HashMap<Vec<u8>, HashMap<char, Vec<u8>>> = HashMap::new();
 
     let mut fragments: Vec<Fragment> = Vec::new();
@@ -749,9 +841,14 @@ fn analyse(doc: &Document, pid: ObjectId, data: &[u8]) -> Analysis {
             _ => {}
         }
         let Some(operand) = show else { continue };
-        let Some(font) = fonts.get(&gs.font) else { continue };
+        let Some(font) = fonts.get(&gs.font) else {
+            continue;
+        };
         let (size, h_scale) = (gs.size, gs.h_scale);
-        let start_matrix = mul([size * h_scale, 0.0, 0.0, size, 0.0, gs.rise], mul(tm, gs.ctm));
+        let start_matrix = mul(
+            [size * h_scale, 0.0, 0.0, size, 0.0, gs.rise],
+            mul(tm, gs.ctm),
+        );
 
         let mut text = String::new();
         let mut advance = 0.0f32;
@@ -792,7 +889,11 @@ fn analyse(doc: &Document, pid: ObjectId, data: &[u8]) -> Analysis {
 
         // Onzichtbare tekst (OCR-laag) en tekst in een niet-leesbaar lettertype niet aanbieden.
         let visible = !matches!(gs.render_mode, 3 | 7);
-        let finite = start_matrix.iter().chain(&end_matrix).all(|v| v.is_finite()) && advance.is_finite();
+        let finite = start_matrix
+            .iter()
+            .chain(&end_matrix)
+            .all(|v| v.is_finite())
+            && advance.is_finite();
         if !visible || !font.reliable || !finite || size.abs() < 0.01 || h_scale.abs() < 0.001 {
             continue;
         }
@@ -814,7 +915,10 @@ fn analyse(doc: &Document, pid: ObjectId, data: &[u8]) -> Analysis {
             gaps,
         });
     }
-    Analysis { lines: group(fragments), seen }
+    Analysis {
+        lines: group(fragments),
+        seen,
+    }
 }
 
 fn quad(matrix: Matrix, start: (f32, f32), end: (f32, f32)) -> [(f32, f32); 4] {
@@ -852,7 +956,11 @@ fn group(fragments: Vec<Fragment>) -> Vec<Line> {
             let delta = (f.start.0 - last.end.0, f.start.1 - last.end.1);
             let along = delta.0 * dir.0 + delta.1 * dir.1;
             let across = (delta.0 * -dir.1 + delta.1 * dir.0).abs();
-            if same_style && across < 0.15 * height && along > -0.5 * width && along < MAX_GAP_EM * width {
+            if same_style
+                && across < 0.15 * height
+                && along > -0.5 * width
+                && along < MAX_GAP_EM * width
+            {
                 if along > 0.2 * width && !line.raw.ends_with(' ') && !f.text.starts_with(' ') {
                     line.raw.push(' ');
                     f.gaps.push(along / width * 1000.0);
@@ -862,7 +970,10 @@ fn group(fragments: Vec<Fragment>) -> Vec<Line> {
                 continue;
             }
         }
-        lines.push(Line { raw: f.text.clone(), fragments: vec![f] });
+        lines.push(Line {
+            raw: f.text.clone(),
+            fragments: vec![f],
+        });
     }
     lines.retain(|l| !l.raw.trim().is_empty());
     lines
@@ -894,11 +1005,17 @@ fn page_content(doc: &Document, pid: ObjectId) -> Result<(Vec<u8>, Vec<Segment>)
     let mut data = Vec::new();
     let mut segments = Vec::new();
     for id in doc.get_page_contents(pid) {
-        let Ok(Object::Stream(stream)) = doc.get_object(id) else { continue };
-        let bytes = crate::pdfops::content_bytes(stream).map_err(|_| anyhow!(t("err.content_read")))?;
+        let Ok(Object::Stream(stream)) = doc.get_object(id) else {
+            continue;
+        };
+        let bytes =
+            crate::pdfops::content_bytes(stream).map_err(|_| anyhow!(t("err.content_read")))?;
         let start = data.len();
         data.extend_from_slice(&bytes);
-        segments.push(Segment { id, range: (start, data.len()) });
+        segments.push(Segment {
+            id,
+            range: (start, data.len()),
+        });
         // Streams worden als losse tokens aaneengeregen: een scheiding ertussen.
         data.push(b'\n');
     }
@@ -998,8 +1115,12 @@ pub enum Complexity {
 }
 
 pub fn complexity(doc: &Document, page_index: usize) -> Complexity {
-    let Ok(pid) = page_id(doc, page_index) else { return Complexity::TooLarge };
-    let Ok((data, _)) = page_content(doc, pid) else { return Complexity::TooLarge };
+    let Ok(pid) = page_id(doc, page_index) else {
+        return Complexity::TooLarge;
+    };
+    let Ok((data, _)) = page_content(doc, pid) else {
+        return Complexity::TooLarge;
+    };
     match scan(&data) {
         (tokens, _) if tokens > MAX_TOKENS => Complexity::TooLarge,
         (_, depth) if depth > MAX_SAVE_DEPTH => Complexity::DeepNesting,
@@ -1010,27 +1131,62 @@ pub fn complexity(doc: &Document, page_index: usize) -> Complexity {
 pub fn text_lines(doc: &Document, page_index: usize) -> Result<Vec<TextLine>> {
     let pid = page_id(doc, page_index)?;
     let (data, _) = page_content(doc, pid)?;
-    let mut lines: Vec<TextLine> =
-        crate::pdfops::guarded(|| analyse(doc, pid, &data).lines.iter().map(public_line).collect())
-            .ok_or_else(|| anyhow!(t("err.content_read")))?;
+    let mut lines: Vec<TextLine> = crate::pdfops::guarded(|| {
+        analyse(doc, pid, &data)
+            .lines
+            .iter()
+            .map(public_line)
+            .collect()
+    })
+    .ok_or_else(|| anyhow!(t("err.content_read")))?;
     // Het lettertype zelf, niet de naam in de bronnen: toegevoegde regels gebruiken
     // hetzelfde lettertype onder een andere naam.
     let fonts = doc.get_page_fonts(pid).unwrap_or_default();
     for line in &mut lines {
-        if let Some(base) = fonts.get(&line.font).and_then(|f| f.get(b"BaseFont").ok()).and_then(|b| b.as_name().ok()) {
+        if let Some(base) = fonts
+            .get(&line.font)
+            .and_then(|f| f.get(b"BaseFont").ok())
+            .and_then(|b| b.as_name().ok())
+        {
             line.font = base.to_vec();
         }
     }
     Ok(lines)
 }
 
+/// De losse tekststukken van de pagina zoals ze getekend worden, zonder ze tot regels
+/// samen te voegen. Voor het terugvinden van tabellen: daar is de afstand tussen twee
+/// stukken juist de informatie (een kolomgrens of gewoon een spatie).
+pub fn text_runs(doc: &Document, page_index: usize) -> Result<Vec<TextLine>> {
+    let pid = page_id(doc, page_index)?;
+    let (data, _) = page_content(doc, pid)?;
+    crate::pdfops::guarded(|| {
+        analyse(doc, pid, &data)
+            .lines
+            .iter()
+            .flat_map(|line| line.fragments.iter())
+            .filter(|f| !f.text.trim().is_empty())
+            .map(|f| TextLine {
+                text: f.text.clone(),
+                quad: quad(f.matrix, f.start, f.end),
+                key: f.range.0,
+                font: f.font.clone(),
+            })
+            .collect()
+    })
+    .ok_or_else(|| anyhow!(t("err.content_read")))
+}
+
 fn standard_font(original: &str) -> Dictionary {
     let lower = original.to_lowercase();
     let bold = lower.contains("bold") || lower.contains("black") || lower.contains("heavy");
     let italic = lower.contains("italic") || lower.contains("oblique");
-    let mono = ["courier", "mono", "menlo", "consolas"].iter().any(|n| lower.contains(n));
-    let serif =
-        lower.contains("times") || lower.contains("georgia") || (lower.contains("serif") && !lower.contains("sans"));
+    let mono = ["courier", "mono", "menlo", "consolas"]
+        .iter()
+        .any(|n| lower.contains(n));
+    let serif = lower.contains("times")
+        || lower.contains("georgia")
+        || (lower.contains("serif") && !lower.contains("sans"));
     let name = match (mono, serif, bold, italic) {
         (true, _, true, true) => "Courier-BoldOblique",
         (true, _, true, false) => "Courier-Bold",
@@ -1128,7 +1284,12 @@ struct Substitute {
 }
 
 /// Vervangt de tekst van `line` (verkregen via [`text_lines`] op dezelfde documenttoestand).
-pub fn replace_line(doc: &mut Document, page_index: usize, line: &TextLine, new_text: &str) -> Result<Replaced> {
+pub fn replace_line(
+    doc: &mut Document,
+    page_index: usize,
+    line: &TextLine,
+    new_text: &str,
+) -> Result<Replaced> {
     let pid = page_id(doc, page_index)?;
     let (data, segments) = page_content(doc, pid)?;
 
@@ -1142,7 +1303,12 @@ pub fn replace_line(doc: &mut Document, page_index: usize, line: &TextLine, new_
             .ok_or_else(|| anyhow!(t("err.text_stale")))?;
         let first = &current.fragments[0];
         let fonts = doc.get_page_fonts(pid).unwrap_or_default();
-        let font = load_font(doc, fonts.get(&first.font).ok_or_else(|| anyhow!(t("err.font_missing")))?);
+        let font = load_font(
+            doc,
+            fonts
+                .get(&first.font)
+                .ok_or_else(|| anyhow!(t("err.font_missing")))?,
+        );
 
         // Witruimte aan begin en einde hoort bij de PDF, niet bij wat de gebruiker ziet: behouden.
         let lead = &current.raw[..current.raw.len() - current.raw.trim_start().len()];
@@ -1165,7 +1331,8 @@ pub fn replace_line(doc: &mut Document, page_index: usize, line: &TextLine, new_
                     match piece {
                         Piece::Codes(codes) => {
                             body.push_str(&hex(codes));
-                            advance += font.advance(codes, first.size, first.char_space, first.word_space);
+                            advance +=
+                                font.advance(codes, first.size, first.char_space, first.word_space);
                         }
                         Piece::Gap(g) => {
                             body.push_str(&format!("{:.1}", -g));
@@ -1174,7 +1341,10 @@ pub fn replace_line(doc: &mut Document, page_index: usize, line: &TextLine, new_
                     }
                 }
                 // Terug naar de oorspronkelijke eindpositie, zodat wat volgt niet verschuift.
-                body.push_str(&format!("{:.3}] TJ", (advance - first.advance) / first.size * 1000.0));
+                body.push_str(&format!(
+                    "{:.3}] TJ",
+                    (advance - first.advance) / first.size * 1000.0
+                ));
                 let mut bytes = first.prefix.clone();
                 bytes.extend_from_slice(body.as_bytes());
                 edits.push((first.range, bytes));
@@ -1205,7 +1375,10 @@ pub fn replace_line(doc: &mut Document, page_index: usize, line: &TextLine, new_
             .position(|s| range.0 >= s.range.0 && range.1 <= s.range.1)
             .ok_or_else(|| anyhow!(t("err.text_pos")))?;
         let base = segments[index].range.0;
-        per_stream.entry(index).or_default().push(((range.0 - base, range.1 - base), bytes));
+        per_stream
+            .entry(index)
+            .or_default()
+            .push(((range.0 - base, range.1 - base), bytes));
     }
     // Dezelfde stream kan door meerdere pagina's (of twee keer door deze) worden gebruikt.
     let mut uses: HashMap<ObjectId, usize> = HashMap::new();
@@ -1232,7 +1405,9 @@ pub fn replace_line(doc: &mut Document, page_index: usize, line: &TextLine, new_
             pos = end;
         }
         content.extend_from_slice(&original[pos..]);
-        let Ok(Object::Stream(old)) = doc.get_object(segment.id) else { bail!(t("err.text_pos")) };
+        let Ok(Object::Stream(old)) = doc.get_object(segment.id) else {
+            bail!(t("err.text_pos"))
+        };
         let mut dict = old.dict.clone();
         for key in [b"Filter".as_slice(), b"DecodeParms", b"Length"] {
             dict.remove(key);
@@ -1248,13 +1423,23 @@ pub fn replace_line(doc: &mut Document, page_index: usize, line: &TextLine, new_
     let contents: Vec<Object> = ids.into_iter().map(Object::Reference).collect();
     doc.get_dictionary_mut(pid)?.set("Contents", contents);
 
-    let Some(sub) = substitute else { return Ok(Replaced::OriginalFont) };
+    let Some(sub) = substitute else {
+        return Ok(Replaced::OriginalFont);
+    };
     let font = doc.add_object(standard_font(&sub.original_font));
     let [a, b, c, d, e, f] = sub.matrix;
     // Dezelfde kleuroperatoren als het origineel; de bronnen van de pagina gelden ook hier.
-    let mut content = if sub.color.is_empty() { b"0 g ".to_vec() } else { sub.color };
+    let mut content = if sub.color.is_empty() {
+        b"0 g ".to_vec()
+    } else {
+        sub.color
+    };
     content.extend_from_slice(
-        format!("BT {a:.4} {b:.4} {c:.4} {d:.4} {e:.3} {f:.3} Tm /PkF{} 1 Tf ", font.0).as_bytes(),
+        format!(
+            "BT {a:.4} {b:.4} {c:.4} {d:.4} {e:.3} {f:.3} Tm /PkF{} 1 Tf ",
+            font.0
+        )
+        .as_bytes(),
     );
     content.extend(sub.text);
     content.extend_from_slice(b" Tj ET");
@@ -1269,16 +1454,27 @@ const OVERLAY_SIGNATURE: &[u8] = b"Q q 1 0 0 1 0.000 0.000 cm\n";
 /// kleur (`0 0 0 sc`) over en niet de kleurruimte; Acrobat tekent die tekst dan
 /// niet. Geeft het aantal herstelde streams terug.
 pub fn repair_overlay_colors(doc: &mut Document) -> usize {
-    let mut ids: Vec<ObjectId> = page_ids(doc).into_iter().flat_map(|pid| doc.get_page_contents(pid)).collect();
+    let mut ids: Vec<ObjectId> = page_ids(doc)
+        .into_iter()
+        .flat_map(|pid| doc.get_page_contents(pid))
+        .collect();
     ids.sort();
     ids.dedup();
     let mut fixed = 0;
     for id in ids {
-        let Ok(Object::Stream(stream)) = doc.get_object(id) else { continue };
-        let Ok(data) = crate::pdfops::content_bytes(stream) else { continue };
-        let Some(rest) = data.strip_prefix(OVERLAY_SIGNATURE) else { continue };
+        let Ok(Object::Stream(stream)) = doc.get_object(id) else {
+            continue;
+        };
+        let Ok(data) = crate::pdfops::content_bytes(stream) else {
+            continue;
+        };
+        let Some(rest) = data.strip_prefix(OVERLAY_SIGNATURE) else {
+            continue;
+        };
         // Alleen het herkenbare foute begin: direct een `sc`/`scn` met alleen getallen.
-        let Some(first) = parse(&rest[..rest.len().min(256)]).into_iter().next() else { continue };
+        let Some(first) = parse(&rest[..rest.len().min(256)]).into_iter().next() else {
+            continue;
+        };
         let numeric = first.operands.iter().all(|o| matches!(o, Operand::Num(_)));
         if !(first.op == b"sc" || first.op == b"scn") || !numeric || first.range.0 != 0 {
             continue;
@@ -1342,14 +1538,22 @@ fn placement(line: &TextLine) -> Option<Placement> {
     }
     let up = (up_vec.0 / height, up_vec.1 / height);
     let along = (up.1, -up.0);
-    Some(Placement { up, height, baseline: dot(bl, up), from: dot(bl, along), to: dot(br, along) })
+    Some(Placement {
+        up,
+        height,
+        baseline: dot(bl, up),
+        from: dot(bl, along),
+        to: dot(br, along),
+    })
 }
 
 /// De regels die samen een alinea vormen met regel `index`, van boven naar beneden:
 /// zelfde lettertype, grootte en richting, regelmatige regelafstand en horizontaal
 /// overlappend (links, gecentreerd of rechts uitgelijnd).
 pub fn paragraph(lines: &[TextLine], index: usize) -> Vec<usize> {
-    let Some(me) = lines.get(index).and_then(placement) else { return vec![index] };
+    let Some(me) = lines.get(index).and_then(placement) else {
+        return vec![index];
+    };
     let kin: Vec<(usize, Placement)> = lines
         .iter()
         .enumerate()
@@ -1363,13 +1567,22 @@ pub fn paragraph(lines: &[TextLine], index: usize) -> Vec<usize> {
     for down in [true, false] {
         let mut current = index;
         loop {
-            let cur = kin.iter().find(|(i, _)| *i == current).map(|(_, p)| p).expect("regel in eigen groep");
+            let cur = kin
+                .iter()
+                .find(|(i, _)| *i == current)
+                .map(|(_, p)| p)
+                .expect("regel in eigen groep");
             let next = kin
                 .iter()
                 .filter(|(i, _)| !result.contains(i))
                 .filter_map(|(i, p)| {
-                    let gap = if down { cur.baseline - p.baseline } else { p.baseline - cur.baseline };
-                    let overlap = p.from.min(p.to) < cur.from.max(cur.to) && cur.from.min(cur.to) < p.from.max(p.to);
+                    let gap = if down {
+                        cur.baseline - p.baseline
+                    } else {
+                        p.baseline - cur.baseline
+                    };
+                    let overlap = p.from.min(p.to) < cur.from.max(cur.to)
+                        && cur.from.min(cur.to) < p.from.max(p.to);
                     let fits = gap > 0.5 * me.height
                         && gap < 1.9 * me.height
                         && overlap
@@ -1390,7 +1603,10 @@ pub fn paragraph(lines: &[TextLine], index: usize) -> Vec<usize> {
     // Van boven naar beneden.
     result.sort_by(|a, b| {
         let (pa, pb) = (placement(&lines[*a]), placement(&lines[*b]));
-        let (ya, yb) = (pa.map_or(0.0, |p| p.baseline), pb.map_or(0.0, |p| p.baseline));
+        let (ya, yb) = (
+            pa.map_or(0.0, |p| p.baseline),
+            pb.map_or(0.0, |p| p.baseline),
+        );
         yb.total_cmp(&ya)
     });
     result
@@ -1407,9 +1623,17 @@ fn refind(doc: &Document, page_index: usize, target: &TextLine) -> Result<TextLi
 /// Vervangt de regels van een alinea door `new_text` (regels gescheiden door `\n`).
 /// Ongewijzigde regels blijven onaangeroerd, lege regels verdwijnen, en extra regels
 /// komen eronder met dezelfde stijl en regelafstand.
-pub fn replace_block(doc: &mut Document, page_index: usize, block: &[TextLine], new_text: &str) -> Result<Replaced> {
+pub fn replace_block(
+    doc: &mut Document,
+    page_index: usize,
+    block: &[TextLine],
+    new_text: &str,
+) -> Result<Replaced> {
     let last = block.last().ok_or_else(|| anyhow!(t("err.text_stale")))?;
-    let new_lines: Vec<&str> = new_text.split('\n').map(|l| l.trim_end_matches('\r')).collect();
+    let new_lines: Vec<&str> = new_text
+        .split('\n')
+        .map(|l| l.trim_end_matches('\r'))
+        .collect();
     let pid = page_id(doc, page_index)?;
 
     // Stijl van de laatste regel en de regelafstand, vóór er iets verandert. De regel
@@ -1465,16 +1689,24 @@ pub fn replace_block(doc: &mut Document, page_index: usize, block: &[TextLine], 
         return Ok(outcome);
     }
     let fonts = doc.get_page_fonts(pid).unwrap_or_default();
-    let font_dict = fonts.get(&style.font).ok_or_else(|| anyhow!(t("err.font_missing")))?;
+    let font_dict = fonts
+        .get(&style.font)
+        .ok_or_else(|| anyhow!(t("err.font_missing")))?;
     let font = load_font(doc, font_dict);
     let gap = DEFAULT_SPACE;
-    let encoded: Option<Vec<Vec<Piece>>> =
-        extra.iter().map(|(_, text)| encode_in_font(&font, Some(&seen), text, gap)).collect();
+    let encoded: Option<Vec<Vec<Piece>>> = extra
+        .iter()
+        .map(|(_, text)| encode_in_font(&font, Some(&seen), text, gap))
+        .collect();
     let original_name = font.name.clone();
     let font_ref = page_font_ref(doc, pid, &style.font);
 
     let [a, b, c, d, e, f] = style.matrix;
-    let mut content = if style.color.is_empty() { b"0 g ".to_vec() } else { style.color.clone() };
+    let mut content = if style.color.is_empty() {
+        b"0 g ".to_vec()
+    } else {
+        style.color.clone()
+    };
     let font_id = match (encoded, font_ref) {
         (Some(lines), Some(id)) => {
             for ((offset, _), pieces) in extra.iter().zip(lines) {
@@ -1488,7 +1720,11 @@ pub fn replace_block(doc: &mut Document, page_index: usize, block: &[TextLine], 
                 }
                 body.push_str("] TJ");
                 content.extend_from_slice(
-                    format!("BT {a:.4} {b:.4} {c:.4} {d:.4} {x:.3} {y:.3} Tm /PkF{} 1 Tf {body} ET\n", id.0).as_bytes(),
+                    format!(
+                        "BT {a:.4} {b:.4} {c:.4} {d:.4} {x:.3} {y:.3} Tm /PkF{} 1 Tf {body} ET\n",
+                        id.0
+                    )
+                    .as_bytes(),
                 );
             }
             id
@@ -1499,7 +1735,11 @@ pub fn replace_block(doc: &mut Document, page_index: usize, block: &[TextLine], 
             for (offset, text) in &extra {
                 let (x, y) = (e - me.up.0 * offset, f - me.up.1 * offset);
                 content.extend_from_slice(
-                    format!("BT {a:.4} {b:.4} {c:.4} {d:.4} {x:.3} {y:.3} Tm /PkF{} 1 Tf ", id.0).as_bytes(),
+                    format!(
+                        "BT {a:.4} {b:.4} {c:.4} {d:.4} {x:.3} {y:.3} Tm /PkF{} 1 Tf ",
+                        id.0
+                    )
+                    .as_bytes(),
                 );
                 content.extend(content_string(text)?);
                 content.extend_from_slice(b" Tj ET\n");

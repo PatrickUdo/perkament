@@ -62,7 +62,11 @@ fn fetch(url: &str, limit: u64) -> Result<Vec<u8>, String> {
         .call()
         .map_err(|e| e.to_string())?;
     let mut data = Vec::new();
-    response.into_reader().take(limit + 1).read_to_end(&mut data).map_err(|e| e.to_string())?;
+    response
+        .into_reader()
+        .take(limit + 1)
+        .read_to_end(&mut data)
+        .map_err(|e| e.to_string())?;
     if data.len() as u64 > limit {
         return Err(t("upd.too_large").to_string());
     }
@@ -73,13 +77,25 @@ fn fetch(url: &str, limit: u64) -> Result<Vec<u8>, String> {
 fn newer_release(json: &str, own: u64) -> Result<Option<Available>, String> {
     let release: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
     let tag = release["tag_name"].as_str().unwrap_or_default();
-    let Some(build) = parse_build(tag).filter(|b| *b > own) else { return Ok(None) };
-    let asset = |name: &str| {
-        release["assets"].as_array().into_iter().flatten().find(|a| a["name"].as_str() == Some(name)).and_then(|a| {
-            a["browser_download_url"].as_str().filter(|u| u.starts_with(DOWNLOAD_PREFIX)).map(str::to_string)
-        })
+    let Some(build) = parse_build(tag).filter(|b| *b > own) else {
+        return Ok(None);
     };
-    let Some(asset_url) = asset(ASSET) else { return Ok(None) };
+    let asset = |name: &str| {
+        release["assets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|a| a["name"].as_str() == Some(name))
+            .and_then(|a| {
+                a["browser_download_url"]
+                    .as_str()
+                    .filter(|u| u.starts_with(DOWNLOAD_PREFIX))
+                    .map(str::to_string)
+            })
+    };
+    let Some(asset_url) = asset(ASSET) else {
+        return Ok(None);
+    };
     Ok(Some(Available {
         build,
         name: release["name"].as_str().unwrap_or(tag).to_string(),
@@ -104,7 +120,8 @@ pub fn check() -> Result<Option<Available>, String> {
 fn verify(data: &[u8], signature: &str, public_key: &str) -> Result<(), String> {
     let key = PublicKey::from_base64(public_key).map_err(|e| e.to_string())?;
     let signature = Signature::decode(signature).map_err(|e| e.to_string())?;
-    key.verify(data, &signature, false).map_err(|_| t("upd.bad_signature").to_string())
+    key.verify(data, &signature, false)
+        .map_err(|_| t("upd.bad_signature").to_string())
 }
 
 fn run(command: &mut Command) -> Result<(), String> {
@@ -123,7 +140,12 @@ pub fn can_install() -> bool {
     if own_build().is_none() {
         return false;
     }
-    let Some(parent) = install_target().ok().and_then(|t| t.parent().map(Path::to_path_buf)) else { return false };
+    let Some(parent) = install_target()
+        .ok()
+        .and_then(|t| t.parent().map(Path::to_path_buf))
+    else {
+        return false;
+    };
     let probe = parent.join(format!(".perkament-probe-{}", std::process::id()));
     let writable = std::fs::write(&probe, b"").is_ok();
     let _ = std::fs::remove_file(&probe);
@@ -140,7 +162,11 @@ fn replaceable(target: &Path) -> bool {
     // het bestand intussen in gebruik is: het draaiende programma is dit bestand zelf.
     const DELETE: u32 = 0x0001_0000;
     const SHARE_ALL: u32 = 0x0000_0007;
-    std::fs::OpenOptions::new().access_mode(DELETE).share_mode(SHARE_ALL).open(target).is_ok()
+    std::fs::OpenOptions::new()
+        .access_mode(DELETE)
+        .share_mode(SHARE_ALL)
+        .open(target)
+        .is_ok()
 }
 
 #[cfg(not(windows))]
@@ -150,11 +176,17 @@ fn replaceable(_target: &Path) -> bool {
 
 /// Wat er op schijf vervangen wordt: de appbundel op macOS, anders het programma zelf.
 fn install_target() -> Result<PathBuf, String> {
-    let exe = std::env::current_exe().and_then(|p| p.canonicalize()).map_err(|e| e.to_string())?;
+    let exe = std::env::current_exe()
+        .and_then(|p| p.canonicalize())
+        .map_err(|e| e.to_string())?;
     if cfg!(target_os = "macos") {
         // .../Perkament.app/Contents/MacOS/perkament
-        let app = exe.ancestors().nth(3).filter(|p| p.extension().is_some_and(|e| e == "app"));
-        app.map(Path::to_path_buf).ok_or_else(|| t("upd.not_bundle").to_string())
+        let app = exe
+            .ancestors()
+            .nth(3)
+            .filter(|p| p.extension().is_some_and(|e| e == "app"));
+        app.map(Path::to_path_buf)
+            .ok_or_else(|| t("upd.not_bundle").to_string())
     } else {
         Ok(exe)
     }
@@ -163,10 +195,16 @@ fn install_target() -> Result<PathBuf, String> {
 /// Haalt één bestand uit een zip-archief, in het geheugen.
 fn zip_entry(archive: &[u8], name: &str) -> Result<Vec<u8>, String> {
     use std::io::Read;
-    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive)).map_err(|_| t("upd.bad_archive").to_string())?;
-    let entry = zip.by_name(name).map_err(|_| t("upd.bad_archive").to_string())?;
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive))
+        .map_err(|_| t("upd.bad_archive").to_string())?;
+    let entry = zip
+        .by_name(name)
+        .map_err(|_| t("upd.bad_archive").to_string())?;
     let mut out = Vec::new();
-    entry.take(MAX_DOWNLOAD + 1).read_to_end(&mut out).map_err(|_| t("upd.bad_archive").to_string())?;
+    entry
+        .take(MAX_DOWNLOAD + 1)
+        .read_to_end(&mut out)
+        .map_err(|_| t("upd.bad_archive").to_string())?;
     if out.is_empty() || out.len() as u64 > MAX_DOWNLOAD {
         return Err(t("upd.bad_archive").to_string());
     }
@@ -225,7 +263,10 @@ fn replace(archive: &[u8]) -> Result<(), String> {
         let program = zip_entry(archive, "perkament.exe")?;
         return swap(&target, |target| {
             with_retries(t("upd.step_write"), || {
-                let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(target)?;
+                let mut file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(target)?;
                 std::io::Write::write_all(&mut file, &program)?;
                 file.sync_all()
             })
@@ -242,23 +283,35 @@ fn replace(archive: &[u8]) -> Result<(), String> {
         let out = work.join("out");
         std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
         let fresh = if cfg!(target_os = "macos") {
-            run(Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(&packed).arg(&out))?;
+            run(Command::new("/usr/bin/ditto")
+                .args(["-x", "-k"])
+                .arg(&packed)
+                .arg(&out))?;
             out.join("Perkament.app")
         } else {
-            run(Command::new("tar").arg("-xzf").arg(&packed).arg("-C").arg(&out))?;
+            run(Command::new("tar")
+                .arg("-xzf")
+                .arg(&packed)
+                .arg("-C")
+                .arg(&out))?;
             out.join("perkament")
         };
         if !fresh.exists() {
             return Err(t("upd.bad_archive").to_string());
         }
-        swap(&target, |target| with_retries(t("upd.step_write"), || std::fs::rename(&fresh, target)))
+        swap(&target, |target| {
+            with_retries(t("upd.step_write"), || std::fs::rename(&fresh, target))
+        })
     })();
     let _ = std::fs::remove_dir_all(&work);
     result
 }
 
 fn install(update: &Available) -> Result<(), String> {
-    let signature_url = update.signature_url.as_deref().ok_or_else(|| t("upd.unsigned").to_string())?;
+    let signature_url = update
+        .signature_url
+        .as_deref()
+        .ok_or_else(|| t("upd.unsigned").to_string())?;
     let signature = fetch(signature_url, 64 * 1024)?;
     let archive = fetch(&update.asset_url, MAX_DOWNLOAD)?;
     verify(&archive, &String::from_utf8_lossy(&signature), PUBLIC_KEY)?;
@@ -312,8 +365,15 @@ pub fn relaunch() {
 
 /// Ruimt resten van een eerdere update op (op Windows blijft het oude programma tot de volgende start staan).
 pub fn clean_up() {
-    let Some(parent) = install_target().ok().and_then(|t| t.parent().map(Path::to_path_buf)) else { return };
-    let Ok(entries) = std::fs::read_dir(parent) else { return };
+    let Some(parent) = install_target()
+        .ok()
+        .and_then(|t| t.parent().map(Path::to_path_buf))
+    else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return;
+    };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if name.starts_with(".perkament-old-") || name.starts_with(".perkament-update-") {
@@ -336,13 +396,17 @@ mod tests {
         use std::io::Write;
         let mut buf = std::io::Cursor::new(Vec::new());
         let mut writer = zip::ZipWriter::new(&mut buf);
-        let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
         writer.start_file("perkament.exe", options).unwrap();
         writer.write_all(&b"MZ fake program ".repeat(1000)).unwrap();
         writer.finish().unwrap();
         let archive = buf.into_inner();
 
-        assert_eq!(zip_entry(&archive, "perkament.exe").unwrap(), b"MZ fake program ".repeat(1000));
+        assert_eq!(
+            zip_entry(&archive, "perkament.exe").unwrap(),
+            b"MZ fake program ".repeat(1000)
+        );
         assert!(zip_entry(&archive, "anders.exe").is_err());
         assert!(zip_entry(b"geen zip", "perkament.exe").is_err());
     }
@@ -354,7 +418,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let target = dir.join("perkament.exe");
         std::fs::write(&target, b"oud").unwrap();
-        swap(&target, |t| std::fs::write(t, b"nieuw").map_err(|e| e.to_string())).unwrap();
+        swap(&target, |t| {
+            std::fs::write(t, b"nieuw").map_err(|e| e.to_string())
+        })
+        .unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"nieuw");
         // Mislukt het schrijven halverwege, dan staat de vorige versie er weer.
         let err = swap(&target, |t| {
@@ -379,7 +446,9 @@ mod tests {
     fn release_selection() {
         let json = |tag: &str, host: &str, signed: bool| {
             let sig = if signed {
-                format!(r#",{{"name":"{ASSET}.minisig","browser_download_url":"{host}{tag}/{ASSET}.minisig"}}"#)
+                format!(
+                    r#",{{"name":"{ASSET}.minisig","browser_download_url":"{host}{tag}/{ASSET}.minisig"}}"#
+                )
             } else {
                 String::new()
             };
@@ -387,15 +456,27 @@ mod tests {
                 r#"{{"tag_name":"{tag}","name":"Perkament","assets":[{{"name":"{ASSET}","browser_download_url":"{host}{tag}/{ASSET}"}}{sig}]}}"#
             )
         };
-        let newer = newer_release(&json("v0.1.0-build.7", DOWNLOAD_PREFIX, true), 3).unwrap().unwrap();
+        let newer = newer_release(&json("v0.1.0-build.7", DOWNLOAD_PREFIX, true), 3)
+            .unwrap()
+            .unwrap();
         assert_eq!(newer.build, 7);
         assert!(newer.signature_url.is_some());
         // Zelfde of oudere build: niets te doen.
-        assert!(newer_release(&json("v0.1.0-build.3", DOWNLOAD_PREFIX, true), 3).unwrap().is_none());
+        assert!(
+            newer_release(&json("v0.1.0-build.3", DOWNLOAD_PREFIX, true), 3)
+                .unwrap()
+                .is_none()
+        );
         // Een download van een ander adres wordt genegeerd.
-        assert!(newer_release(&json("v0.1.0-build.9", "https://evil.example/", true), 3).unwrap().is_none());
+        assert!(
+            newer_release(&json("v0.1.0-build.9", "https://evil.example/", true), 3)
+                .unwrap()
+                .is_none()
+        );
         // Zonder handtekening is er wel een update, maar die is niet te installeren.
-        let unsigned = newer_release(&json("v0.1.0-build.9", DOWNLOAD_PREFIX, false), 3).unwrap().unwrap();
+        let unsigned = newer_release(&json("v0.1.0-build.9", DOWNLOAD_PREFIX, false), 3)
+            .unwrap()
+            .unwrap();
         assert!(unsigned.signature_url.is_none());
         assert!(install(&unsigned).is_err());
         assert!(newer_release("geen json", 3).is_err());
@@ -403,9 +484,15 @@ mod tests {
 
     #[test]
     fn signatures() {
-        assert!(PublicKey::from_base64(PUBLIC_KEY).is_ok(), "de ingebouwde sleutel is ongeldig");
+        assert!(
+            PublicKey::from_base64(PUBLIC_KEY).is_ok(),
+            "de ingebouwde sleutel is ongeldig"
+        );
         assert!(verify(b"test", TEST_SIG, TEST_KEY).is_ok());
         assert!(verify(b"gewijzigd", TEST_SIG, TEST_KEY).is_err());
-        assert!(verify(b"test", TEST_SIG, PUBLIC_KEY).is_err(), "handtekening van een andere sleutel geaccepteerd");
+        assert!(
+            verify(b"test", TEST_SIG, PUBLIC_KEY).is_err(),
+            "handtekening van een andere sleutel geaccepteerd"
+        );
     }
 }

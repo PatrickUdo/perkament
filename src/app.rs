@@ -1,16 +1,17 @@
 //! De desktop-interface (egui).
 
+use crate::updater;
 use eframe::egui::{
-    self, Align2, Color32, FontId, Key, KeyboardShortcut, Modifiers, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
+    self, Align2, Color32, FontId, Key, KeyboardShortcut, Modifiers, Pos2, Rect, Sense, Stroke,
+    StrokeKind, Vec2,
 };
-use perkament::i18n::{self, t, tf, Lang};
+use perkament::i18n::{self, Lang, t, tf};
 use perkament::pdfops::{self, AnnotInfo, AnnotKind, Meta, NewAnnot, SearchHit, Watermark};
 use perkament::render::{self, Kind, PageGeom, Renderer, Response};
 use perkament::textedit::{self, Replaced, TextLine};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use crate::updater;
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 const PAGE_GAP: f32 = 14.0;
@@ -98,8 +99,16 @@ enum Dialog {
     Properties(Meta),
     Watermark(Watermark),
     PageNumbers(String),
-    Extract { from: usize, to: usize },
-    Text { page: usize, kind: AnnotKind, rect: [f32; 4], text: String },
+    Extract {
+        from: usize,
+        to: usize,
+    },
+    Text {
+        page: usize,
+        kind: AnnotKind,
+        rect: [f32; 4],
+        text: String,
+    },
     Unsaved(After),
     Error(String),
     About,
@@ -119,10 +128,24 @@ struct InlineEdit {
 enum Drag {
     None,
     /// Startpunt in paginaruimte (punten, oorsprong linksboven, zonder zoom).
-    Rect { page: usize, start: Pos2, now: Pos2 },
-    Ink { page: usize, points: Vec<Pos2> },
+    Rect {
+        page: usize,
+        start: Pos2,
+        now: Pos2,
+    },
+    Ink {
+        page: usize,
+        points: Vec<Pos2>,
+    },
     /// Een geplaatste afbeelding verslepen (`corner` leeg) of aan een hoek schalen.
-    Image { page: usize, id: lopdf::ObjectId, start: Rect, grab: Pos2, corner: Option<usize>, now: Rect },
+    Image {
+        page: usize,
+        id: lopdf::ObjectId,
+        start: Rect,
+        grab: Pos2,
+        corner: Option<usize>,
+        now: Rect,
+    },
 }
 
 enum Action {
@@ -281,7 +304,10 @@ impl PerkamentApp {
     }
 
     fn open_path(&mut self, path: &Path) {
-        let size = std::fs::metadata(path).map(|m| m.len() as usize).unwrap_or(0).max(1);
+        let size = std::fs::metadata(path)
+            .map(|m| m.len() as usize)
+            .unwrap_or(0)
+            .max(1);
         let loaded = std::fs::read(path)
             .map_err(|e| anyhow::anyhow!("{}", tf("err.read_file", &[("e", &e.to_string())])))
             .and_then(|bytes| pdfops::load(&bytes));
@@ -377,10 +403,15 @@ impl PerkamentApp {
     }
 
     fn save_to(&mut self, path: PathBuf) -> bool {
-        let Some(doc) = &mut self.doc else { return false };
+        let Some(doc) = &mut self.doc else {
+            return false;
+        };
         // Door een symlink heen schrijven in plaats van hem te vervangen.
         let target = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-        let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = target
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let tmp = target.with_file_name(format!(".{name}.perkament-tmp"));
         let result = pdfops::to_bytes_for_saving(&doc.pdf).and_then(|bytes| {
             std::fs::write(&tmp, bytes)?;
@@ -462,7 +493,10 @@ impl PerkamentApp {
                 }
                 After::Open(Some(path)) => self.open_path(&path),
                 After::Open(None) => {
-                    if let Some(path) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter("PDF", &["pdf"])
+                        .pick_file()
+                    {
                         self.open_path(&path);
                     }
                 }
@@ -517,20 +551,31 @@ impl PerkamentApp {
                 self.scroll_to = Some(at);
             }
             Action::InsertPdf(at) => {
-                if let Some(path) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("PDF", &["pdf"])
+                    .pick_file()
+                {
                     match std::fs::read(&path) {
                         Ok(bytes) => {
-                            self.mutate(t("st.pdf_inserted"), |d| pdfops::insert_pdf(d, &bytes, at).map(|_| ()));
+                            self.mutate(t("st.pdf_inserted"), |d| {
+                                pdfops::insert_pdf(d, &bytes, at).map(|_| ())
+                            });
                             self.scroll_to = Some(at);
                         }
-                        Err(e) => self.error(tf("err.cannot_read", &[("path", &path.display().to_string()), ("e", &e.to_string())])),
+                        Err(e) => self.error(tf(
+                            "err.cannot_read",
+                            &[("path", &path.display().to_string()), ("e", &e.to_string())],
+                        )),
                     }
                 }
             }
             Action::ExtractDialog => {
                 let n = self.page_count();
                 let cur = self.doc.as_ref().map_or(0, |d| d.current) + 1;
-                self.dialog = Some(Dialog::Extract { from: cur, to: cur.min(n) });
+                self.dialog = Some(Dialog::Extract {
+                    from: cur,
+                    to: cur.min(n),
+                });
             }
             Action::Extract(from, to) => {
                 let Some(doc) = &self.doc else { return };
@@ -552,7 +597,11 @@ impl PerkamentApp {
                     Ok(()) => {
                         self.status = tf(
                             "st.extracted",
-                            &[("from", &from.to_string()), ("to", &to.to_string()), ("path", &path.display().to_string())],
+                            &[
+                                ("from", &from.to_string()),
+                                ("to", &to.to_string()),
+                                ("path", &path.display().to_string()),
+                            ],
                         )
                     }
                     Err(e) => self.error(tf("err.extract", &[("e", &format!("{e:#}"))])),
@@ -572,27 +621,37 @@ impl PerkamentApp {
                     Ok(cells) => {
                         self.status = tf(
                             "st.xlsx_exported",
-                            &[("n", &cells.to_string()), ("path", &path.display().to_string())],
+                            &[
+                                ("n", &cells.to_string()),
+                                ("path", &path.display().to_string()),
+                            ],
                         )
                     }
                     Err(e) => self.error(format!("{e:#}")),
                 }
             }
             Action::MoveImage(page, id, rect) => {
-                self.mutate(t("st.image_moved"), |d| pdfops::set_image_rect(d, page, id, rect));
+                self.mutate(t("st.image_moved"), |d| {
+                    pdfops::set_image_rect(d, page, id, rect)
+                });
             }
             Action::PlaceImage(page, rect) => {
-                let Some(path) = rfd::FileDialog::new().add_filter("PNG, JPEG", &["png", "jpg", "jpeg"]).pick_file()
+                let Some(path) = rfd::FileDialog::new()
+                    .add_filter("PNG, JPEG", &["png", "jpg", "jpeg"])
+                    .pick_file()
                 else {
                     return;
                 };
                 match std::fs::read(&path) {
                     Ok(bytes) => {
-                        self.mutate(t("st.image_added"), |d| pdfops::add_image(d, page, rect, &bytes).map(|_| ()));
+                        self.mutate(t("st.image_added"), |d| {
+                            pdfops::add_image(d, page, rect, &bytes).map(|_| ())
+                        });
                     }
-                    Err(e) => {
-                        self.error(tf("err.cannot_read", &[("path", &path.display().to_string()), ("e", &e.to_string())]))
-                    }
+                    Err(e) => self.error(tf(
+                        "err.cannot_read",
+                        &[("path", &path.display().to_string()), ("e", &e.to_string())],
+                    )),
                 }
             }
             Action::ExportPng => {
@@ -608,11 +667,14 @@ impl PerkamentApp {
                 };
                 let result = pdfops::to_render_bytes(&mut doc.pdf, &mut doc.checks)
                     .and_then(|bytes| {
-                        render::render_png_with_timeout(bytes, page, 2.0, RENDER_TIMEOUT).map_err(anyhow::Error::msg)
+                        render::render_png_with_timeout(bytes, page, 2.0, RENDER_TIMEOUT)
+                            .map_err(anyhow::Error::msg)
                     })
                     .and_then(|png| Ok(std::fs::write(&path, png)?));
                 match result {
-                    Ok(()) => self.status = tf("st.exported", &[("path", &path.display().to_string())]),
+                    Ok(()) => {
+                        self.status = tf("st.exported", &[("path", &path.display().to_string())])
+                    }
                     Err(e) => self.error(tf("err.export", &[("e", &format!("{e:#}"))])),
                 }
             }
@@ -628,15 +690,23 @@ impl PerkamentApp {
             Action::AddWatermark(wm) => {
                 self.mutate(t("st.watermark_added"), |d| pdfops::add_watermark(d, &wm));
             }
-            Action::PageNumbersDialog => self.dialog = Some(Dialog::PageNumbers(t("pn.default").into())),
+            Action::PageNumbersDialog => {
+                self.dialog = Some(Dialog::PageNumbers(t("pn.default").into()))
+            }
             Action::AddPageNumbers(format) => {
-                self.mutate(t("st.numbers_added"), |d| pdfops::add_page_numbers(d, &format));
+                self.mutate(t("st.numbers_added"), |d| {
+                    pdfops::add_page_numbers(d, &format)
+                });
             }
             Action::AddAnnot(page, annot) => {
-                self.mutate(t("st.annot_added"), |d| pdfops::add_annotation(d, page, &annot).map(|_| ()));
+                self.mutate(t("st.annot_added"), |d| {
+                    pdfops::add_annotation(d, page, &annot).map(|_| ())
+                });
             }
             Action::DeleteAnnot(page, id) => {
-                self.mutate(t("st.annot_deleted"), |d| pdfops::delete_annotation(d, page, id));
+                self.mutate(t("st.annot_deleted"), |d| {
+                    pdfops::delete_annotation(d, page, id)
+                });
             }
             Action::ReplaceBlock(page, block, text) => {
                 let mut outcome = Replaced::OriginalFont;
@@ -651,12 +721,20 @@ impl PerkamentApp {
             Action::Search => {
                 let Some(doc) = &mut self.doc else { return };
                 let texts = doc.texts.get_or_insert_with(|| {
-                    (0..pdfops::page_count(&doc.pdf)).map(|i| pdfops::page_text(&doc.pdf, i)).collect()
+                    (0..pdfops::page_count(&doc.pdf))
+                        .map(|i| pdfops::page_text(&doc.pdf, i))
+                        .collect()
                 });
                 self.hits = pdfops::search(texts, &self.query);
                 self.searched = true;
                 self.side = Side::Search;
-                self.status = tf("st.results", &[("n", &self.hits.len().to_string()), ("q", self.query.trim())]);
+                self.status = tf(
+                    "st.results",
+                    &[
+                        ("n", &self.hits.len().to_string()),
+                        ("q", self.query.trim()),
+                    ],
+                );
                 if let Some(first) = self.hits.first() {
                     self.scroll_to = Some(first.page);
                 }
@@ -682,7 +760,9 @@ impl PerkamentApp {
             Action::InstallUpdate(update) => {
                 self.status = t("upd.downloading").into();
                 let ctx = ctx.clone();
-                updater::spawn_install(update, self.update_tx.clone(), move || ctx.request_repaint());
+                updater::spawn_install(update, self.update_tx.clone(), move || {
+                    ctx.request_repaint()
+                });
             }
             Action::Restart => {
                 if dirty {
@@ -697,7 +777,8 @@ impl PerkamentApp {
     fn shortcuts(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
         let cmd = Modifiers::COMMAND;
         let shift_cmd = Modifiers::COMMAND | Modifiers::SHIFT;
-        let hit = |mods, key| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(mods, key)));
+        let hit =
+            |mods, key| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(mods, key)));
         // In een tekstveld horen Cmd/Ctrl+Z bij dat veld, niet bij het document.
         let typing = ctx.text_edit_focused();
         if !typing && hit(shift_cmd, Key::Z) {
@@ -741,7 +822,12 @@ impl PerkamentApp {
     fn menu_bar(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let has_doc = self.doc.is_some();
         let (cur, n, can_undo, can_redo) = self.doc.as_ref().map_or((0, 0, false, false), |d| {
-            (d.current, pdfops::page_count(&d.pdf), !d.undo.is_empty(), !d.redo.is_empty())
+            (
+                d.current,
+                pdfops::page_count(&d.pdf),
+                !d.undo.is_empty(),
+                !d.redo.is_empty(),
+            )
         });
         let mut item = |ui: &mut egui::Ui, enabled: bool, label: &str, action: Action| {
             if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
@@ -751,45 +837,123 @@ impl PerkamentApp {
         };
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button(t("menu.file"), |ui| {
-                item(ui, true, &with_shortcut(t("menu.open"), false, "O"), Action::Open);
-                item(ui, has_doc, &with_shortcut(t("menu.save"), false, "S"), Action::Save);
-                item(ui, has_doc, &with_shortcut(t("menu.save_as"), true, "S"), Action::SaveAs);
+                item(
+                    ui,
+                    true,
+                    &with_shortcut(t("menu.open"), false, "O"),
+                    Action::Open,
+                );
+                item(
+                    ui,
+                    has_doc,
+                    &with_shortcut(t("menu.save"), false, "S"),
+                    Action::Save,
+                );
+                item(
+                    ui,
+                    has_doc,
+                    &with_shortcut(t("menu.save_as"), true, "S"),
+                    Action::SaveAs,
+                );
                 ui.separator();
                 item(ui, has_doc, t("menu.export_png"), Action::ExportPng);
                 item(ui, has_doc, t("menu.export_xlsx"), Action::ExportXlsx);
                 item(ui, has_doc, t("menu.extract"), Action::ExtractDialog);
                 ui.separator();
-                item(ui, has_doc, &with_shortcut(t("menu.close"), false, "W"), Action::CloseDoc);
+                item(
+                    ui,
+                    has_doc,
+                    &with_shortcut(t("menu.close"), false, "W"),
+                    Action::CloseDoc,
+                );
                 item(ui, true, t("menu.quit"), Action::Quit);
             });
             ui.menu_button(t("menu.edit"), |ui| {
-                item(ui, can_undo, &with_shortcut(t("menu.undo"), false, "Z"), Action::Undo);
-                item(ui, can_redo, &with_shortcut(t("menu.redo"), true, "Z"), Action::Redo);
+                item(
+                    ui,
+                    can_undo,
+                    &with_shortcut(t("menu.undo"), false, "Z"),
+                    Action::Undo,
+                );
+                item(
+                    ui,
+                    can_redo,
+                    &with_shortcut(t("menu.redo"), true, "Z"),
+                    Action::Redo,
+                );
             });
             ui.menu_button(t("menu.pages"), |ui| {
                 item(ui, has_doc, t("menu.rotate_left"), Action::Rotate(cur, -90));
                 item(ui, has_doc, t("menu.rotate_right"), Action::Rotate(cur, 90));
                 ui.separator();
-                item(ui, has_doc && cur > 0, t("menu.move_forward"), Action::Move(cur, cur.saturating_sub(1)));
-                item(ui, has_doc && cur + 1 < n, t("menu.move_back"), Action::Move(cur, cur + 1));
+                item(
+                    ui,
+                    has_doc && cur > 0,
+                    t("menu.move_forward"),
+                    Action::Move(cur, cur.saturating_sub(1)),
+                );
+                item(
+                    ui,
+                    has_doc && cur + 1 < n,
+                    t("menu.move_back"),
+                    Action::Move(cur, cur + 1),
+                );
                 ui.separator();
-                item(ui, has_doc, t("menu.insert_blank"), Action::InsertBlank(cur + 1));
-                item(ui, has_doc, t("menu.insert_pdf"), Action::InsertPdf(cur + 1));
+                item(
+                    ui,
+                    has_doc,
+                    t("menu.insert_blank"),
+                    Action::InsertBlank(cur + 1),
+                );
+                item(
+                    ui,
+                    has_doc,
+                    t("menu.insert_pdf"),
+                    Action::InsertPdf(cur + 1),
+                );
                 item(ui, has_doc, t("menu.append_pdf"), Action::InsertPdf(n));
                 ui.separator();
-                item(ui, has_doc && n > 1, t("menu.delete_page"), Action::Delete(cur));
+                item(
+                    ui,
+                    has_doc && n > 1,
+                    t("menu.delete_page"),
+                    Action::Delete(cur),
+                );
             });
             ui.menu_button(t("menu.document"), |ui| {
                 item(ui, has_doc, t("menu.properties"), Action::PropertiesDialog);
                 item(ui, has_doc, t("menu.watermark"), Action::WatermarkDialog);
-                item(ui, has_doc, t("menu.page_numbers"), Action::PageNumbersDialog);
+                item(
+                    ui,
+                    has_doc,
+                    t("menu.page_numbers"),
+                    Action::PageNumbersDialog,
+                );
             });
             ui.menu_button(t("menu.view"), |ui| {
-                item(ui, has_doc, &with_shortcut(t("menu.zoom_in"), false, "+"), Action::Zoom(1.2));
-                item(ui, has_doc, &with_shortcut(t("menu.zoom_out"), false, "-"), Action::Zoom(1.0 / 1.2));
-                item(ui, has_doc, &with_shortcut(t("menu.fit_width"), false, "0"), Action::FitWidth);
+                item(
+                    ui,
+                    has_doc,
+                    &with_shortcut(t("menu.zoom_in"), false, "+"),
+                    Action::Zoom(1.2),
+                );
+                item(
+                    ui,
+                    has_doc,
+                    &with_shortcut(t("menu.zoom_out"), false, "-"),
+                    Action::Zoom(1.0 / 1.2),
+                );
+                item(
+                    ui,
+                    has_doc,
+                    &with_shortcut(t("menu.fit_width"), false, "0"),
+                    Action::FitWidth,
+                );
                 ui.separator();
-                if ui.checkbox(&mut self.show_thumbs, t("menu.thumbnails")).clicked() {
+                if ui
+                    .checkbox(&mut self.show_thumbs, t("menu.thumbnails"))
+                    .clicked()
+                {
                     ui.close();
                 }
                 let mut search = self.side == Side::Search;
@@ -839,7 +1003,10 @@ impl PerkamentApp {
                 actions.push(Action::Open);
             }
             let dirty = self.doc.as_ref().is_some_and(|d| d.dirty());
-            if ui.add_enabled(dirty, egui::Button::new(t("tb.save"))).clicked() {
+            if ui
+                .add_enabled(dirty, egui::Button::new(t("tb.save")))
+                .clicked()
+            {
                 actions.push(Action::Save);
             }
             ui.separator();
@@ -847,16 +1014,22 @@ impl PerkamentApp {
                 for (tool, label, tip) in [
                     (Tool::Hand, t("tool.hand"), t("tool.hand.tip")),
                     (Tool::EditText, t("tool.edit"), t("tool.edit.tip")),
-                    (Tool::Highlight, t("tool.highlight"), t("tool.highlight.tip")),
+                    (
+                        Tool::Highlight,
+                        t("tool.highlight"),
+                        t("tool.highlight.tip"),
+                    ),
                     (Tool::Rectangle, t("tool.rect"), t("tool.rect.tip")),
                     (Tool::Note, t("tool.note"), t("tool.note.tip")),
                     (Tool::FreeText, t("tool.text"), t("tool.text.tip")),
                     (Tool::Ink, t("tool.pen"), t("tool.pen.tip")),
                     (Tool::Image, t("tool.image"), t("tool.image.tip")),
                 ] {
-                    ui.selectable_value(&mut self.tool, tool, label).on_hover_text(tip);
+                    ui.selectable_value(&mut self.tool, tool, label)
+                        .on_hover_text(tip);
                 }
-                ui.color_edit_button_rgb(&mut self.color).on_hover_text(t("tb.color.tip"));
+                ui.color_edit_button_rgb(&mut self.color)
+                    .on_hover_text(t("tb.color.tip"));
                 ui.separator();
                 if ui.button("−").on_hover_text(t("menu.zoom_out")).clicked() {
                     actions.push(Action::Zoom(1.0 / 1.2));
@@ -865,7 +1038,11 @@ impl PerkamentApp {
                 if ui.button("+").on_hover_text(t("menu.zoom_in")).clicked() {
                     actions.push(Action::Zoom(1.2));
                 }
-                if ui.selectable_label(self.fit_width, t("tb.width")).on_hover_text(t("tb.width.tip")).clicked() {
+                if ui
+                    .selectable_label(self.fit_width, t("tb.width"))
+                    .on_hover_text(t("tb.width.tip"))
+                    .clicked()
+                {
                     self.fit_width = !self.fit_width;
                 }
                 ui.separator();
@@ -874,23 +1051,48 @@ impl PerkamentApp {
                     actions.push(Action::GoTo(cur.saturating_sub(1)));
                 }
                 let mut page = cur + 1;
-                if ui.add(egui::DragValue::new(&mut page).range(1..=n.max(1)).speed(0.1)).changed() {
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut page)
+                            .range(1..=n.max(1))
+                            .speed(0.1),
+                    )
+                    .changed()
+                {
                     actions.push(Action::GoTo(page - 1));
                 }
                 ui.label(format!("/ {n}"));
-                if ui.add_enabled(cur + 1 < n, egui::Button::new("▶")).clicked() {
+                if ui
+                    .add_enabled(cur + 1 < n, egui::Button::new("▶"))
+                    .clicked()
+                {
                     actions.push(Action::GoTo(cur + 1));
                 }
                 ui.separator();
-                if ui.button("⟲").on_hover_text(t("tb.rotate_left.tip")).clicked() {
+                if ui
+                    .button("⟲")
+                    .on_hover_text(t("tb.rotate_left.tip"))
+                    .clicked()
+                {
                     actions.push(Action::Rotate(cur, -90));
                 }
-                if ui.button("⟳").on_hover_text(t("tb.rotate_right.tip")).clicked() {
+                if ui
+                    .button("⟳")
+                    .on_hover_text(t("tb.rotate_right.tip"))
+                    .clicked()
+                {
                     actions.push(Action::Rotate(cur, 90));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.selectable_label(self.side == Side::Comments, t("menu.comments")).clicked() {
-                        self.side = if self.side == Side::Comments { Side::None } else { Side::Comments };
+                    if ui
+                        .selectable_label(self.side == Side::Comments, t("menu.comments"))
+                        .clicked()
+                    {
+                        self.side = if self.side == Side::Comments {
+                            Side::None
+                        } else {
+                            Side::Comments
+                        };
                     }
                     if ui.button(t("tb.search")).clicked() {
                         actions.push(Action::Search);
@@ -909,14 +1111,23 @@ impl PerkamentApp {
         });
     }
 
-    fn request_texture(renderer: &Renderer, doc: &mut Doc, page: usize, kind: Kind, want: f32, settled: bool) {
+    fn request_texture(
+        renderer: &Renderer,
+        doc: &mut Doc,
+        page: usize,
+        kind: Kind,
+        want: f32,
+        settled: bool,
+    ) {
         if doc.failed.contains(&page) {
             return;
         }
         let key = (page, kind);
         let close = |a: f32, b: f32| (a / b - 1.0).abs() < 0.04;
         let have = doc.textures.get(&key).map(|t| t.scale);
-        if have.is_some_and(|s| close(s, want)) || doc.pending.get(&key).is_some_and(|&s| close(s, want)) {
+        if have.is_some_and(|s| close(s, want))
+            || doc.pending.get(&key).is_some_and(|&s| close(s, want))
+        {
             return;
         }
         // Tijdens het zoomen de bestaande textuur opgerekt tonen; pas renderen als het stilstaat.
@@ -933,72 +1144,95 @@ impl PerkamentApp {
         let n = doc.geoms.len();
         let follow = self.thumb_follow.take();
         let mut shown: Option<(usize, usize)> = None;
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.add_space(6.0);
-            for i in 0..n {
-                let g = doc.geoms[i];
-                let th = THUMB_W * g.h / g.w.max(1.0);
-                let (cell, response) =
-                    ui.allocate_exact_size(Vec2::new(ui.available_width(), th + 26.0), Sense::click());
-                if follow == Some(i) {
-                    response.scroll_to_me(None);
-                }
-                if ui.is_rect_visible(cell) {
-                    shown = Some((shown.map_or(i, |(lo, _)| lo), i));
-                    let rect = Rect::from_min_size(
-                        Pos2::new(cell.center().x - THUMB_W / 2.0, cell.min.y + 4.0),
-                        Vec2::new(THUMB_W, th),
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add_space(6.0);
+                for i in 0..n {
+                    let g = doc.geoms[i];
+                    let th = THUMB_W * g.h / g.w.max(1.0);
+                    let (cell, response) = ui.allocate_exact_size(
+                        Vec2::new(ui.available_width(), th + 26.0),
+                        Sense::click(),
                     );
-                    let selected = doc.current == i;
-                    let painter = ui.painter();
-                    if selected {
-                        painter.rect_filled(cell.shrink(2.0), 4.0, ui.visuals().selection.bg_fill.gamma_multiply(0.35));
+                    if follow == Some(i) {
+                        response.scroll_to_me(None);
                     }
-                    painter.rect_filled(rect, 0.0, Color32::WHITE);
-                    Self::request_texture(&self.renderer, doc, i, Kind::Thumb, THUMB_W / g.w.max(1.0) * ppp, true);
-                    if let Some(tex) = doc.textures.get(&(i, Kind::Thumb)) {
-                        let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-                        painter.image(tex.handle.id(), rect, uv, Color32::WHITE);
-                    }
-                    let stroke = if selected {
-                        Stroke::new(2.0, ui.visuals().selection.bg_fill)
-                    } else {
-                        Stroke::new(1.0, Color32::from_gray(120))
-                    };
-                    painter.rect_stroke(rect, 0.0, stroke, StrokeKind::Outside);
-                    painter.text(
-                        Pos2::new(cell.center().x, rect.max.y + 3.0),
-                        Align2::CENTER_TOP,
-                        (i + 1).to_string(),
-                        FontId::proportional(12.0),
-                        ui.visuals().text_color(),
-                    );
-                }
-                if response.clicked() {
-                    actions.push(Action::GoTo(i));
-                }
-                response.context_menu(|ui| {
-                    let mut item = |ui: &mut egui::Ui, enabled: bool, label: &str, action: Action| {
-                        if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
-                            actions.push(action);
-                            ui.close();
+                    if ui.is_rect_visible(cell) {
+                        shown = Some((shown.map_or(i, |(lo, _)| lo), i));
+                        let rect = Rect::from_min_size(
+                            Pos2::new(cell.center().x - THUMB_W / 2.0, cell.min.y + 4.0),
+                            Vec2::new(THUMB_W, th),
+                        );
+                        let selected = doc.current == i;
+                        let painter = ui.painter();
+                        if selected {
+                            painter.rect_filled(
+                                cell.shrink(2.0),
+                                4.0,
+                                ui.visuals().selection.bg_fill.gamma_multiply(0.35),
+                            );
                         }
-                    };
-                    item(ui, true, t("menu.rotate_left"), Action::Rotate(i, -90));
-                    item(ui, true, t("menu.rotate_right"), Action::Rotate(i, 90));
-                    ui.separator();
-                    item(ui, i > 0, t("ctx.forward"), Action::Move(i, i.saturating_sub(1)));
-                    item(ui, i + 1 < n, t("ctx.back"), Action::Move(i, i + 1));
-                    ui.separator();
-                    item(ui, true, t("ctx.blank_after"), Action::InsertBlank(i + 1));
-                    item(ui, true, t("ctx.pdf_after"), Action::InsertPdf(i + 1));
-                    ui.separator();
-                    item(ui, n > 1, t("ctx.delete"), Action::Delete(i));
-                });
-            }
-        });
+                        painter.rect_filled(rect, 0.0, Color32::WHITE);
+                        Self::request_texture(
+                            &self.renderer,
+                            doc,
+                            i,
+                            Kind::Thumb,
+                            THUMB_W / g.w.max(1.0) * ppp,
+                            true,
+                        );
+                        if let Some(tex) = doc.textures.get(&(i, Kind::Thumb)) {
+                            let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+                            painter.image(tex.handle.id(), rect, uv, Color32::WHITE);
+                        }
+                        let stroke = if selected {
+                            Stroke::new(2.0, ui.visuals().selection.bg_fill)
+                        } else {
+                            Stroke::new(1.0, Color32::from_gray(120))
+                        };
+                        painter.rect_stroke(rect, 0.0, stroke, StrokeKind::Outside);
+                        painter.text(
+                            Pos2::new(cell.center().x, rect.max.y + 3.0),
+                            Align2::CENTER_TOP,
+                            (i + 1).to_string(),
+                            FontId::proportional(12.0),
+                            ui.visuals().text_color(),
+                        );
+                    }
+                    if response.clicked() {
+                        actions.push(Action::GoTo(i));
+                    }
+                    response.context_menu(|ui| {
+                        let mut item =
+                            |ui: &mut egui::Ui, enabled: bool, label: &str, action: Action| {
+                                if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                                    actions.push(action);
+                                    ui.close();
+                                }
+                            };
+                        item(ui, true, t("menu.rotate_left"), Action::Rotate(i, -90));
+                        item(ui, true, t("menu.rotate_right"), Action::Rotate(i, 90));
+                        ui.separator();
+                        item(
+                            ui,
+                            i > 0,
+                            t("ctx.forward"),
+                            Action::Move(i, i.saturating_sub(1)),
+                        );
+                        item(ui, i + 1 < n, t("ctx.back"), Action::Move(i, i + 1));
+                        ui.separator();
+                        item(ui, true, t("ctx.blank_after"), Action::InsertBlank(i + 1));
+                        item(ui, true, t("ctx.pdf_after"), Action::InsertPdf(i + 1));
+                        ui.separator();
+                        item(ui, n > 1, t("ctx.delete"), Action::Delete(i));
+                    });
+                }
+            });
         if let Some((lo, hi)) = shown {
-            doc.textures.retain(|(page, kind), _| *kind == Kind::Main || (page + 40 >= lo && *page <= hi + 40));
+            doc.textures.retain(|(page, kind), _| {
+                *kind == Kind::Main || (page + 40 >= lo && *page <= hi + 40)
+            });
         }
     }
 
@@ -1015,15 +1249,24 @@ impl PerkamentApp {
                     ui.label(tf("side.results", &[("n", &self.hits.len().to_string())]));
                 }
                 ui.separator();
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    for hit in &self.hits {
-                        let text = format!("{}: {}", tf("page.abbr", &[("n", &(hit.page + 1).to_string())]), hit.snippet);
-                        if ui.add(egui::Button::new(text).wrap().frame(false)).clicked() {
-                            actions.push(Action::GoTo(hit.page));
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for hit in &self.hits {
+                            let text = format!(
+                                "{}: {}",
+                                tf("page.abbr", &[("n", &(hit.page + 1).to_string())]),
+                                hit.snippet
+                            );
+                            if ui
+                                .add(egui::Button::new(text).wrap().frame(false))
+                                .clicked()
+                            {
+                                actions.push(Action::GoTo(hit.page));
+                            }
+                            ui.separator();
                         }
-                        ui.separator();
-                    }
-                });
+                    });
             }
             Side::Comments => {
                 ui.heading(t("menu.comments"));
@@ -1032,24 +1275,36 @@ impl PerkamentApp {
                     ui.label(t("side.no_comments"));
                 }
                 ui.separator();
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    for annot in &doc.annots {
-                        ui.horizontal(|ui| {
-                            if ui.link(format!("{} · {}", tf("page.abbr", &[("n", &(annot.page + 1).to_string())]), annot.kind)).clicked() {
-                                actions.push(Action::GoTo(annot.page));
-                            }
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.small_button(t("side.delete")).clicked() {
-                                    actions.push(Action::DeleteAnnot(annot.page, annot.id));
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for annot in &doc.annots {
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .link(format!(
+                                        "{} · {}",
+                                        tf("page.abbr", &[("n", &(annot.page + 1).to_string())]),
+                                        annot.kind
+                                    ))
+                                    .clicked()
+                                {
+                                    actions.push(Action::GoTo(annot.page));
                                 }
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.small_button(t("side.delete")).clicked() {
+                                            actions.push(Action::DeleteAnnot(annot.page, annot.id));
+                                        }
+                                    },
+                                );
                             });
-                        });
-                        if !annot.contents.is_empty() {
-                            ui.label(&annot.contents);
+                            if !annot.contents.is_empty() {
+                                ui.label(&annot.contents);
+                            }
+                            ui.separator();
                         }
-                        ui.separator();
-                    }
-                });
+                    });
             }
         }
     }
@@ -1061,7 +1316,12 @@ impl PerkamentApp {
             ui.add_space(4.0);
             ui.label(t("welcome.tagline"));
             ui.add_space(18.0);
-            if ui.add(egui::Button::new(egui::RichText::new(t("welcome.open")).size(16.0))).clicked() {
+            if ui
+                .add(egui::Button::new(
+                    egui::RichText::new(t("welcome.open")).size(16.0),
+                ))
+                .clicked()
+            {
                 actions.push(Action::Open);
             }
             ui.add_space(8.0);
@@ -1100,7 +1360,8 @@ impl PerkamentApp {
         let zoom = self.zoom;
         let settled = self.zoom_changed.elapsed().as_secs_f32() > 0.2;
         if !settled {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(220));
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(220));
         }
 
         // Indeling: pagina's onder elkaar, horizontaal gecentreerd.
@@ -1118,7 +1379,9 @@ impl PerkamentApp {
             .collect();
         let content = Vec2::new(content_w, y);
 
-        let mut area = egui::ScrollArea::both().id_salt("pages").auto_shrink([false, false]);
+        let mut area = egui::ScrollArea::both()
+            .id_salt("pages")
+            .auto_shrink([false, false]);
         // Na een wijziging loopt de indeling één antwoord van de renderer achter;
         // tot die binnen is niet springen en geen gereedschap gebruiken.
         let fresh = doc.geoms_generation == doc.generation;
@@ -1146,7 +1409,11 @@ impl PerkamentApp {
         let color = self.color;
         let ppp = ui.ctx().pixels_per_point();
         // Met de hand alleen klikken (opmerkingen selecteren), zodat slepen blijft scrollen.
-        let sense = if tool == Tool::Hand { Sense::click() } else { Sense::click_and_drag() };
+        let sense = if tool == Tool::Hand {
+            Sense::click()
+        } else {
+            Sense::click_and_drag()
+        };
 
         area.show_viewport(ui, |ui, viewport| {
             let (outer, response) = ui.allocate_exact_size(content, sense);
@@ -1161,16 +1428,34 @@ impl PerkamentApp {
                 }
                 visible.push(i);
                 let r = local.translate(origin);
-                painter.rect_filled(r.translate(Vec2::new(2.0, 3.0)), 0.0, Color32::from_black_alpha(60));
+                painter.rect_filled(
+                    r.translate(Vec2::new(2.0, 3.0)),
+                    0.0,
+                    Color32::from_black_alpha(60),
+                );
                 painter.rect_filled(r, 0.0, Color32::WHITE);
                 Self::request_texture(&self.renderer, doc, i, Kind::Main, zoom * ppp, settled);
-                match doc.textures.get(&(i, Kind::Main)).or_else(|| doc.textures.get(&(i, Kind::Thumb))) {
+                match doc
+                    .textures
+                    .get(&(i, Kind::Main))
+                    .or_else(|| doc.textures.get(&(i, Kind::Thumb)))
+                {
                     Some(tex) => {
                         painter.image(tex.handle.id(), r, uv, Color32::WHITE);
                     }
                     None => {
-                        let message = if doc.failed.contains(&i) { t("view.failed") } else { t("view.rendering") };
-                        painter.text(r.center(), Align2::CENTER_CENTER, message, FontId::proportional(14.0), Color32::GRAY);
+                        let message = if doc.failed.contains(&i) {
+                            t("view.failed")
+                        } else {
+                            t("view.rendering")
+                        };
+                        painter.text(
+                            r.center(),
+                            Align2::CENTER_CENTER,
+                            message,
+                            FontId::proportional(14.0),
+                            Color32::GRAY,
+                        );
                     }
                 }
             }
@@ -1178,11 +1463,14 @@ impl PerkamentApp {
             // Texturen van pagina's ver buiten beeld vrijgeven, en de renderer
             // niet laten doorwerken aan pagina's waar al voorbij is gescrold.
             if let (Some(&lo), Some(&hi)) = (visible.first(), visible.last()) {
-                doc.textures.retain(|(page, kind), _| *kind == Kind::Thumb || (page + 2 >= lo && *page <= hi + 2));
+                doc.textures.retain(|(page, kind), _| {
+                    *kind == Kind::Thumb || (page + 2 >= lo && *page <= hi + 2)
+                });
             }
             if visible != self.kept {
                 self.renderer.keep_main(&visible);
-                doc.pending.retain(|(page, kind), _| *kind == Kind::Thumb || visible.contains(page));
+                doc.pending
+                    .retain(|(page, kind), _| *kind == Kind::Thumb || visible.contains(page));
                 self.kept = visible;
             }
 
@@ -1206,14 +1494,17 @@ impl PerkamentApp {
             if chosen.is_none() {
                 self.nav = None;
             }
-            let overlap = |r: &Rect| (r.max.y.min(viewport.max.y) - r.min.y.max(viewport.min.y)).max(0.0);
+            let overlap =
+                |r: &Rect| (r.max.y.min(viewport.max.y) - r.min.y.max(viewport.min.y)).max(0.0);
             let mut most_visible = 0;
             for (i, r) in rects.iter().enumerate() {
                 if overlap(r) > overlap(&rects[most_visible]) + 0.5 {
                     most_visible = i;
                 }
             }
-            let current = chosen.filter(|page| *page < rects.len()).unwrap_or(most_visible);
+            let current = chosen
+                .filter(|page| *page < rects.len())
+                .unwrap_or(most_visible);
             if current != doc.current {
                 doc.current = current;
                 self.thumb_follow = Some(current);
@@ -1226,25 +1517,54 @@ impl PerkamentApp {
                 let annots: Vec<(usize, lopdf::ObjectId, Rect)> = doc
                     .annots
                     .iter()
-                    .filter(|a| a.page < doc.geoms.len() && a.page < rects.len() && a.rect[2] > a.rect[0] && a.rect[3] > a.rect[1])
+                    .filter(|a| {
+                        a.page < doc.geoms.len()
+                            && a.page < rects.len()
+                            && a.rect[2] > a.rect[0]
+                            && a.rect[3] > a.rect[1]
+                    })
                     .map(|a| {
                         let g = doc.geoms[a.page];
                         let page_origin = rects[a.page].translate(origin).min;
-                        let (p, q) = (g.pdf_to_view(a.rect[0], a.rect[1]), g.pdf_to_view(a.rect[2], a.rect[3]));
+                        let (p, q) = (
+                            g.pdf_to_view(a.rect[0], a.rect[1]),
+                            g.pdf_to_view(a.rect[2], a.rect[3]),
+                        );
                         let r = Rect::from_two_pos(Pos2::new(p.0, p.1), Pos2::new(q.0, q.1));
-                        (a.page, a.id, Rect::from_min_max(page_origin + r.min.to_vec2() * zoom, page_origin + r.max.to_vec2() * zoom))
+                        (
+                            a.page,
+                            a.id,
+                            Rect::from_min_max(
+                                page_origin + r.min.to_vec2() * zoom,
+                                page_origin + r.max.to_vec2() * zoom,
+                            ),
+                        )
                     })
                     .collect();
                 // De bovenste (laatst getekende) eerst.
-                let under = |p: Pos2| annots.iter().rev().find(|(_, _, r)| r.expand(2.0).contains(p)).map(|(pg, id, _)| (*pg, *id));
+                let under = |p: Pos2| {
+                    annots
+                        .iter()
+                        .rev()
+                        .find(|(_, _, r)| r.expand(2.0).contains(p))
+                        .map(|(pg, id, _)| (*pg, *id))
+                };
                 let hovered = response.hover_pos().and_then(under);
-                if self.selected.is_some_and(|sel| !annots.iter().any(|(pg, id, _)| (*pg, *id) == sel)) {
+                if self
+                    .selected
+                    .is_some_and(|sel| !annots.iter().any(|(pg, id, _)| (*pg, *id) == sel))
+                {
                     self.selected = None;
                 }
                 for (page, id, r) in &annots {
                     let chosen = self.selected == Some((*page, *id));
                     if chosen || hovered == Some((*page, *id)) {
-                        painter.rect_stroke(*r, 2.0, Stroke::new(if chosen { 2.0 } else { 1.0 }, accent), StrokeKind::Outside);
+                        painter.rect_stroke(
+                            *r,
+                            2.0,
+                            Stroke::new(if chosen { 2.0 } else { 1.0 }, accent),
+                            StrokeKind::Outside,
+                        );
                     }
                 }
                 if hovered.is_some() {
@@ -1254,23 +1574,35 @@ impl PerkamentApp {
                     self.selected = response.interact_pointer_pos().and_then(under);
                 }
                 let mut delete = false;
-                if let Some((_, _, r)) = self.selected.and_then(|sel| annots.iter().find(|(pg, id, _)| (*pg, *id) == sel)) {
+                if let Some((_, _, r)) = self
+                    .selected
+                    .and_then(|sel| annots.iter().find(|(pg, id, _)| (*pg, *id) == sel))
+                {
                     if ui.clip_rect().intersects(*r) {
                         egui::Area::new(egui::Id::unique("annot-actions"))
                             .order(egui::Order::Foreground)
                             .fixed_pos(r.right_top() + Vec2::new(6.0, -4.0))
                             .show(ui.ctx(), |ui| {
-                                egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(3)).show(ui, |ui| {
-                                    if ui.button(t("side.delete")).on_hover_text(t("annot.delete_tip")).clicked() {
-                                        delete = true;
-                                    }
-                                });
+                                egui::Frame::popup(ui.style())
+                                    .inner_margin(egui::Margin::same(3))
+                                    .show(ui, |ui| {
+                                        if ui
+                                            .button(t("side.delete"))
+                                            .on_hover_text(t("annot.delete_tip"))
+                                            .clicked()
+                                        {
+                                            delete = true;
+                                        }
+                                    });
                             });
                     }
                 }
                 if self.selected.is_some() && !ui.ctx().text_edit_focused() {
                     let (del, esc) = ui.input(|i| {
-                        (i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace), i.key_pressed(Key::Escape))
+                        (
+                            i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace),
+                            i.key_pressed(Key::Escape),
+                        )
                     });
                     delete |= del;
                     if esc {
@@ -1288,14 +1620,15 @@ impl PerkamentApp {
                 self.drag = Drag::None;
                 let accent = ui.visuals().selection.bg_fill;
                 let hover = response.hover_pos();
-                let to_view = |g: &PageGeom, page_origin: Pos2, quad: &[(f32, f32); 4]| -> Vec<Pos2> {
-                    quad.iter()
-                        .map(|&(x, y)| {
-                            let (vx, vy) = g.pdf_to_view(x, y);
-                            page_origin + Vec2::new(vx, vy) * zoom
-                        })
-                        .collect()
-                };
+                let to_view =
+                    |g: &PageGeom, page_origin: Pos2, quad: &[(f32, f32); 4]| -> Vec<Pos2> {
+                        quad.iter()
+                            .map(|&(x, y)| {
+                                let (vx, vy) = g.pdf_to_view(x, y);
+                                page_origin + Vec2::new(vx, vy) * zoom
+                            })
+                            .collect()
+                    };
                 let mut clicked: Option<(usize, Vec<TextLine>)> = None;
                 let mut clicked_page = false;
                 let mut editor: Option<(Rect, f32)> = None;
@@ -1309,30 +1642,55 @@ impl PerkamentApp {
                         .lines
                         .entry(i)
                         .or_insert_with(|| textedit::text_lines(&doc.pdf, i).unwrap_or_default());
-                    let shapes: Vec<Vec<Pos2>> = lines.iter().map(|l| to_view(&g, page_origin, &l.quad)).collect();
+                    let shapes: Vec<Vec<Pos2>> = lines
+                        .iter()
+                        .map(|l| to_view(&g, page_origin, &l.quad))
+                        .collect();
                     // De alinea onder de muis oplichten, zoals een tekstverwerker hem zou selecteren.
-                    let hovered = hover.and_then(|p| shapes.iter().position(|pts| Rect::from_points(pts).expand(1.0).contains(p)));
-                    let group = hovered.map(|h| textedit::paragraph(lines, h)).unwrap_or_default();
+                    let hovered = hover.and_then(|p| {
+                        shapes
+                            .iter()
+                            .position(|pts| Rect::from_points(pts).expand(1.0).contains(p))
+                    });
+                    let group = hovered
+                        .map(|h| textedit::paragraph(lines, h))
+                        .unwrap_or_default();
                     for (k, pts) in shapes.iter().enumerate() {
                         let lit = group.contains(&k);
                         if lit {
-                            painter.add(egui::Shape::convex_polygon(pts.clone(), accent.gamma_multiply(0.15), Stroke::NONE));
+                            painter.add(egui::Shape::convex_polygon(
+                                pts.clone(),
+                                accent.gamma_multiply(0.15),
+                                Stroke::NONE,
+                            ));
                         }
-                        let stroke = Stroke::new(if lit { 2.0 } else { 1.0 }, accent.gamma_multiply(if lit { 1.0 } else { 0.45 }));
+                        let stroke = Stroke::new(
+                            if lit { 2.0 } else { 1.0 },
+                            accent.gamma_multiply(if lit { 1.0 } else { 0.45 }),
+                        );
                         painter.add(egui::Shape::closed_line(pts.clone(), stroke));
                     }
-                    if response.clicked() && hover.is_some_and(|p| local.translate(origin).contains(p)) {
+                    if response.clicked()
+                        && hover.is_some_and(|p| local.translate(origin).contains(p))
+                    {
                         clicked_page = true;
                         if !group.is_empty() {
                             clicked = Some((i, group.iter().map(|&k| lines[k].clone()).collect()));
                         }
                     }
                     if let Some(edit) = self.inline.as_ref().filter(|e| e.page == i) {
-                        let pts: Vec<Pos2> = edit.block.iter().flat_map(|l| to_view(&g, page_origin, &l.quad)).collect();
+                        let pts: Vec<Pos2> = edit
+                            .block
+                            .iter()
+                            .flat_map(|l| to_view(&g, page_origin, &l.quad))
+                            .collect();
                         let height = edit.block[0].quad[0];
                         let top = edit.block[0].quad[3];
-                        let line_h = ((top.0 - height.0).powi(2) + (top.1 - height.1).powi(2)).sqrt() / 1.06 * zoom;
-                        editor = Some((Rect::from_points(&pts).expand(3.0), line_h.clamp(9.0, 48.0)));
+                        let line_h =
+                            ((top.0 - height.0).powi(2) + (top.1 - height.1).powi(2)).sqrt() / 1.06
+                                * zoom;
+                        editor =
+                            Some((Rect::from_points(&pts).expand(3.0), line_h.clamp(9.0, 48.0)));
                     }
                 }
                 if hover.is_some() {
@@ -1347,8 +1705,18 @@ impl PerkamentApp {
                         }
                     }
                     if let Some((page, block)) = clicked {
-                        let text = block.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
-                        self.inline = Some(InlineEdit { page, block, original: text.clone(), text, focused: false });
+                        let text = block
+                            .iter()
+                            .map(|l| l.text.as_str())
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        self.inline = Some(InlineEdit {
+                            page,
+                            block,
+                            original: text.clone(),
+                            text,
+                            focused: false,
+                        });
                     }
                 }
 
@@ -1359,38 +1727,49 @@ impl PerkamentApp {
                         .order(egui::Order::Foreground)
                         .fixed_pos(rect.min)
                         .show(ui.ctx(), |ui| {
-                            egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(4)).show(ui, |ui| {
-                                // Voor de TextEdit: anders wordt Cmd/Ctrl+Enter ook een nieuwe regel.
-                                apply = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter));
-                                cancel = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
-                                let rows = edit.text.lines().count().max(1);
-                                let field = ui.add(
-                                    egui::TextEdit::multiline(&mut edit.text)
-                                        .font(egui::FontId::proportional(font_px))
-                                        .desired_width(rect.width().max(260.0))
-                                        .desired_rows(rows)
-                                        .lock_focus(true),
-                                );
-                                if !edit.focused {
-                                    field.request_focus();
-                                    edit.focused = true;
-                                }
-                                ui.horizontal(|ui| {
-                                    if ui.button(t("btn.apply")).clicked() {
-                                        apply = true;
+                            egui::Frame::popup(ui.style())
+                                .inner_margin(egui::Margin::same(4))
+                                .show(ui, |ui| {
+                                    // Voor de TextEdit: anders wordt Cmd/Ctrl+Enter ook een nieuwe regel.
+                                    apply = ui.input_mut(|i| {
+                                        i.consume_key(egui::Modifiers::COMMAND, Key::Enter)
+                                    });
+                                    cancel = ui.input_mut(|i| {
+                                        i.consume_key(egui::Modifiers::NONE, Key::Escape)
+                                    });
+                                    let rows = edit.text.lines().count().max(1);
+                                    let field = ui.add(
+                                        egui::TextEdit::multiline(&mut edit.text)
+                                            .font(egui::FontId::proportional(font_px))
+                                            .desired_width(rect.width().max(260.0))
+                                            .desired_rows(rows)
+                                            .lock_focus(true),
+                                    );
+                                    if !edit.focused {
+                                        field.request_focus();
+                                        edit.focused = true;
                                     }
-                                    if ui.button(t("btn.cancel")).clicked() {
-                                        cancel = true;
-                                    }
-                                    let key = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
-                                    ui.weak(tf("edit.inline_hint", &[("key", key)]));
+                                    ui.horizontal(|ui| {
+                                        if ui.button(t("btn.apply")).clicked() {
+                                            apply = true;
+                                        }
+                                        if ui.button(t("btn.cancel")).clicked() {
+                                            cancel = true;
+                                        }
+                                        let key = if cfg!(target_os = "macos") {
+                                            "Cmd"
+                                        } else {
+                                            "Ctrl"
+                                        };
+                                        ui.weak(tf("edit.inline_hint", &[("key", key)]));
+                                    });
                                 });
-                            });
                         });
                     if apply {
                         if let Some(edit) = self.inline.take() {
                             if edit.text != edit.original {
-                                actions.push(Action::ReplaceBlock(edit.page, edit.block, edit.text));
+                                actions
+                                    .push(Action::ReplaceBlock(edit.page, edit.block, edit.text));
                             }
                         }
                     } else if cancel {
@@ -1409,18 +1788,28 @@ impl PerkamentApp {
                 let p = pos.clamp(r.min, r.max);
                 ((p - r.min) / zoom).to_pos2()
             };
-            let to_screen = |page: usize, p: Pos2| rects[page].translate(origin).min + p.to_vec2() * zoom;
+            let to_screen =
+                |page: usize, p: Pos2| rects[page].translate(origin).min + p.to_vec2() * zoom;
             let pointer = response.interact_pointer_pos();
 
             // Geplaatste afbeeldingen op de zichtbare pagina's, in paginaruimte.
             let images: Vec<(usize, lopdf::ObjectId, Rect)> = if tool == Tool::Image {
                 doc.annots
                     .iter()
-                    .filter(|a| a.is_image && self.kept.contains(&a.page) && a.page < doc.geoms.len())
+                    .filter(|a| {
+                        a.is_image && self.kept.contains(&a.page) && a.page < doc.geoms.len()
+                    })
                     .map(|a| {
                         let g = doc.geoms[a.page];
-                        let (p, q) = (g.pdf_to_view(a.rect[0], a.rect[1]), g.pdf_to_view(a.rect[2], a.rect[3]));
-                        (a.page, a.id, Rect::from_two_pos(Pos2::new(p.0, p.1), Pos2::new(q.0, q.1)))
+                        let (p, q) = (
+                            g.pdf_to_view(a.rect[0], a.rect[1]),
+                            g.pdf_to_view(a.rect[2], a.rect[3]),
+                        );
+                        (
+                            a.page,
+                            a.id,
+                            Rect::from_two_pos(Pos2::new(p.0, p.1), Pos2::new(q.0, q.1)),
+                        )
                     })
                     .collect()
             } else {
@@ -1429,25 +1818,46 @@ impl PerkamentApp {
             let handle = 7.0 / zoom;
             // Welke afbeelding ligt onder dit punt, en is het een hoek? De bovenste eerst.
             let image_at = |page: usize, p: Pos2| {
-                images.iter().rev().filter(|(pg, _, _)| *pg == page).find_map(|(_, id, r)| {
-                    let corner = crate::imagedrag::corners(*r).iter().position(|c| c.distance(p) <= handle);
-                    (corner.is_some() || r.contains(p)).then_some((*id, *r, corner))
-                })
+                images
+                    .iter()
+                    .rev()
+                    .filter(|(pg, _, _)| *pg == page)
+                    .find_map(|(_, id, r)| {
+                        let corner = crate::imagedrag::corners(*r)
+                            .iter()
+                            .position(|c| c.distance(p) <= handle);
+                        (corner.is_some() || r.contains(p)).then_some((*id, *r, corner))
+                    })
             };
             let accent = ui.visuals().selection.bg_fill;
             for (page, id, r) in &images {
                 // Tijdens het slepen het nieuwe kader tonen in plaats van het oude.
                 let (r, active) = match &self.drag {
-                    Drag::Image { id: dragged, now, .. } if dragged == id => (*now, true),
+                    Drag::Image {
+                        id: dragged, now, ..
+                    } if dragged == id => (*now, true),
                     _ => (*r, false),
                 };
-                let on_screen = Rect::from_two_pos(to_screen(*page, r.min), to_screen(*page, r.max));
-                painter.rect_stroke(on_screen, 0.0, Stroke::new(if active { 2.0 } else { 1.0 }, accent), StrokeKind::Outside);
+                let on_screen =
+                    Rect::from_two_pos(to_screen(*page, r.min), to_screen(*page, r.max));
+                painter.rect_stroke(
+                    on_screen,
+                    0.0,
+                    Stroke::new(if active { 2.0 } else { 1.0 }, accent),
+                    StrokeKind::Outside,
+                );
                 for corner in crate::imagedrag::corners(on_screen) {
-                    painter.rect_filled(Rect::from_center_size(corner, Vec2::splat(7.0)), 1.0, accent);
+                    painter.rect_filled(
+                        Rect::from_center_size(corner, Vec2::splat(7.0)),
+                        1.0,
+                        accent,
+                    );
                 }
             }
-            if let Some((page, pos)) = response.hover_pos().and_then(|p| page_at(p).map(|page| (page, p))) {
+            if let Some((page, pos)) = response
+                .hover_pos()
+                .and_then(|p| page_at(p).map(|page| (page, p)))
+            {
                 if let Some((_, _, corner)) = image_at(page, to_page(page, pos)) {
                     ui.ctx().set_cursor_icon(match corner {
                         Some(0) | Some(2) => egui::CursorIcon::ResizeNwSe,
@@ -1457,7 +1867,9 @@ impl PerkamentApp {
                 }
             }
 
-            if let Drag::Rect { page, .. } | Drag::Ink { page, .. } | Drag::Image { page, .. } = &self.drag {
+            if let Drag::Rect { page, .. } | Drag::Ink { page, .. } | Drag::Image { page, .. } =
+                &self.drag
+            {
                 if *page >= rects.len() || *page >= doc.geoms.len() {
                     self.drag = Drag::None;
                 }
@@ -1469,12 +1881,27 @@ impl PerkamentApp {
                     let start = to_page(page, pos);
                     self.drag = match tool {
                         Tool::Image if image_at(page, start).is_some() => {
-                            let (id, rect, corner) = image_at(page, start).expect("zojuist gecontroleerd");
-                            Drag::Image { page, id, start: rect, grab: start, corner, now: rect }
+                            let (id, rect, corner) =
+                                image_at(page, start).expect("zojuist gecontroleerd");
+                            Drag::Image {
+                                page,
+                                id,
+                                start: rect,
+                                grab: start,
+                                corner,
+                                now: rect,
+                            }
                         }
-                        Tool::Ink => Drag::Ink { page, points: vec![start] },
+                        Tool::Ink => Drag::Ink {
+                            page,
+                            points: vec![start],
+                        },
                         Tool::Note => Drag::None,
-                        _ => Drag::Rect { page, start, now: start },
+                        _ => Drag::Rect {
+                            page,
+                            start,
+                            now: start,
+                        },
                     };
                 }
             }
@@ -1482,7 +1909,14 @@ impl PerkamentApp {
                 if let Some(pos) = pointer {
                     match &mut self.drag {
                         Drag::Rect { page, now, .. } => *now = to_page(*page, pos),
-                        Drag::Image { page, start, grab, corner, now, .. } => {
+                        Drag::Image {
+                            page,
+                            start,
+                            grab,
+                            corner,
+                            now,
+                            ..
+                        } => {
                             let p = to_page(*page, pos);
                             let size = Vec2::new(doc.geoms[*page].w, doc.geoms[*page].h);
                             *now = match corner {
@@ -1511,7 +1945,12 @@ impl PerkamentApp {
                     if tool == Tool::Highlight {
                         painter.rect_filled(r, 0.0, stroke_color.gamma_multiply(0.4));
                     } else {
-                        painter.rect_stroke(r, 0.0, Stroke::new(2.0, stroke_color), StrokeKind::Inside);
+                        painter.rect_stroke(
+                            r,
+                            0.0,
+                            Stroke::new(2.0, stroke_color),
+                            StrokeKind::Inside,
+                        );
                     }
                 }
                 Drag::Ink { page, points } => {
@@ -1522,7 +1961,13 @@ impl PerkamentApp {
             }
             if response.drag_stopped() {
                 match std::mem::replace(&mut self.drag, Drag::None) {
-                    Drag::Image { page, id, start, now, .. } => {
+                    Drag::Image {
+                        page,
+                        id,
+                        start,
+                        now,
+                        ..
+                    } => {
                         if now != start {
                             let g = doc.geoms[page];
                             let a = g.view_to_pdf(now.min.x, now.min.y);
@@ -1544,17 +1989,33 @@ impl PerkamentApp {
                         if tool == Tool::Image {
                             actions.push(Action::PlaceImage(page, rect));
                         } else if kind == AnnotKind::FreeText {
-                            self.dialog = Some(Dialog::Text { page, kind, rect, text: String::new() });
+                            self.dialog = Some(Dialog::Text {
+                                page,
+                                kind,
+                                rect,
+                                text: String::new(),
+                            });
                         } else if rect[2] - rect[0] > 2.0 && rect[3] - rect[1] > 2.0 {
-                            let annot = NewAnnot { kind, rect, color, text: String::new(), points: vec![] };
+                            let annot = NewAnnot {
+                                kind,
+                                rect,
+                                color,
+                                text: String::new(),
+                                points: vec![],
+                            };
                             actions.push(Action::AddAnnot(page, annot));
                         }
                     }
                     Drag::Ink { page, points } if points.len() > 1 => {
                         let g = doc.geoms[page];
                         let points = points.iter().map(|p| g.view_to_pdf(p.x, p.y)).collect();
-                        let annot =
-                            NewAnnot { kind: AnnotKind::Ink, rect: [0.0; 4], color, text: String::new(), points };
+                        let annot = NewAnnot {
+                            kind: AnnotKind::Ink,
+                            rect: [0.0; 4],
+                            color,
+                            text: String::new(),
+                            points,
+                        };
                         actions.push(Action::AddAnnot(page, annot));
                     }
                     _ => {}
@@ -1571,15 +2032,26 @@ impl PerkamentApp {
                         }
                         return;
                     }
-                    let kind = if tool == Tool::Note { AnnotKind::Note } else { AnnotKind::FreeText };
-                    self.dialog = Some(Dialog::Text { page, kind, rect: [x, y, x, y], text: String::new() });
+                    let kind = if tool == Tool::Note {
+                        AnnotKind::Note
+                    } else {
+                        AnnotKind::FreeText
+                    };
+                    self.dialog = Some(Dialog::Text {
+                        page,
+                        kind,
+                        rect: [x, y, x, y],
+                        text: String::new(),
+                    });
                 }
             }
         });
     }
 
     fn dialogs(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
-        let Some(mut dialog) = self.dialog.take() else { return };
+        let Some(mut dialog) = self.dialog.take() else {
+            return;
+        };
         let n = self.page_count();
         let color = self.color;
         let keep;
@@ -1598,22 +2070,25 @@ impl PerkamentApp {
         match &mut dialog {
             Dialog::Properties(meta) => {
                 keep = window(t("dlg.properties"), &mut |ui| {
-                    egui::Grid::new("meta").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-                        for (label, field) in [
-                            (t("meta.title"), &mut meta.title),
-                            (t("meta.author"), &mut meta.author),
-                            (t("meta.subject"), &mut meta.subject),
-                            (t("meta.keywords"), &mut meta.keywords),
-                            (t("meta.creator"), &mut meta.creator),
-                        ] {
-                            ui.label(label);
-                            ui.add(egui::TextEdit::singleline(field).desired_width(320.0));
+                    egui::Grid::new("meta")
+                        .num_columns(2)
+                        .spacing([12.0, 8.0])
+                        .show(ui, |ui| {
+                            for (label, field) in [
+                                (t("meta.title"), &mut meta.title),
+                                (t("meta.author"), &mut meta.author),
+                                (t("meta.subject"), &mut meta.subject),
+                                (t("meta.keywords"), &mut meta.keywords),
+                                (t("meta.creator"), &mut meta.creator),
+                            ] {
+                                ui.label(label);
+                                ui.add(egui::TextEdit::singleline(field).desired_width(320.0));
+                                ui.end_row();
+                            }
+                            ui.label(t("meta.pages"));
+                            ui.label(n.to_string());
                             ui.end_row();
-                        }
-                        ui.label(t("meta.pages"));
-                        ui.label(n.to_string());
-                        ui.end_row();
-                    });
+                        });
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         if ui.button(t("btn.apply")).clicked() {
@@ -1627,23 +2102,26 @@ impl PerkamentApp {
             }
             Dialog::Watermark(wm) => {
                 keep = window(t("dlg.watermark"), &mut |ui| {
-                    egui::Grid::new("wm").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-                        ui.label(t("wm.text"));
-                        ui.add(egui::TextEdit::singleline(&mut wm.text).desired_width(260.0));
-                        ui.end_row();
-                        ui.label(t("wm.size"));
-                        ui.add(egui::Slider::new(&mut wm.size, 12.0..=160.0).suffix(" pt"));
-                        ui.end_row();
-                        ui.label(t("wm.opacity"));
-                        ui.add(egui::Slider::new(&mut wm.opacity, 0.05..=1.0));
-                        ui.end_row();
-                        ui.label(t("wm.color"));
-                        ui.color_edit_button_rgb(&mut wm.color);
-                        ui.end_row();
-                        ui.label(t("wm.direction"));
-                        ui.checkbox(&mut wm.diagonal, t("wm.diagonal"));
-                        ui.end_row();
-                    });
+                    egui::Grid::new("wm")
+                        .num_columns(2)
+                        .spacing([12.0, 8.0])
+                        .show(ui, |ui| {
+                            ui.label(t("wm.text"));
+                            ui.add(egui::TextEdit::singleline(&mut wm.text).desired_width(260.0));
+                            ui.end_row();
+                            ui.label(t("wm.size"));
+                            ui.add(egui::Slider::new(&mut wm.size, 12.0..=160.0).suffix(" pt"));
+                            ui.end_row();
+                            ui.label(t("wm.opacity"));
+                            ui.add(egui::Slider::new(&mut wm.opacity, 0.05..=1.0));
+                            ui.end_row();
+                            ui.label(t("wm.color"));
+                            ui.color_edit_button_rgb(&mut wm.color);
+                            ui.end_row();
+                            ui.label(t("wm.direction"));
+                            ui.checkbox(&mut wm.diagonal, t("wm.diagonal"));
+                            ui.end_row();
+                        });
                     ui.weak(t("wm.all_pages"));
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
@@ -1691,8 +2169,17 @@ impl PerkamentApp {
                     .inner
                 });
             }
-            Dialog::Text { page, kind, rect, text } => {
-                let title = if *kind == AnnotKind::Note { t("dlg.note") } else { t("dlg.textbox") };
+            Dialog::Text {
+                page,
+                kind,
+                rect,
+                text,
+            } => {
+                let title = if *kind == AnnotKind::Note {
+                    t("dlg.note")
+                } else {
+                    t("dlg.textbox")
+                };
                 keep = window(title, &mut |ui| {
                     let edit = ui.add(
                         egui::TextEdit::multiline(text)
@@ -1705,7 +2192,10 @@ impl PerkamentApp {
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if ui.add_enabled(!text.trim().is_empty(), egui::Button::new(t("btn.place"))).clicked() {
+                        if ui
+                            .add_enabled(!text.trim().is_empty(), egui::Button::new(t("btn.place")))
+                            .clicked()
+                        {
                             let annot = NewAnnot {
                                 kind: *kind,
                                 rect: *rect,
@@ -1750,7 +2240,10 @@ impl PerkamentApp {
             Dialog::Update(update) => {
                 keep = window(t("upd.title"), &mut |ui| {
                     let own = updater::own_build().unwrap_or(0).to_string();
-                    ui.label(tf("upd.available", &[("name", &update.name), ("own", &own)]));
+                    ui.label(tf(
+                        "upd.available",
+                        &[("name", &update.name), ("own", &own)],
+                    ));
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         if ui.button(t("upd.install")).clicked() {
@@ -1809,28 +2302,45 @@ impl PerkamentApp {
         while let Some(response) = self.renderer.try_recv() {
             let Some(doc) = &mut self.doc else { continue };
             match response {
-                Response::Loaded { generation, pages } if generation == doc.generation => match pages {
-                    Ok(geoms) => {
-                        doc.current = doc.current.min(geoms.len().saturating_sub(1));
-                        doc.geoms = geoms;
-                        doc.geoms_ready = true;
-                        doc.geoms_generation = generation;
-                    }
-                    Err(e) => {
-                        if self.dialog.is_none() {
-                            self.dialog = Some(Dialog::Error(tf("err.display", &[("e", &e)])));
+                Response::Loaded { generation, pages } if generation == doc.generation => {
+                    match pages {
+                        Ok(geoms) => {
+                            doc.current = doc.current.min(geoms.len().saturating_sub(1));
+                            doc.geoms = geoms;
+                            doc.geoms_ready = true;
+                            doc.geoms_generation = generation;
+                        }
+                        Err(e) => {
+                            if self.dialog.is_none() {
+                                self.dialog = Some(Dialog::Error(tf("err.display", &[("e", &e)])));
+                            }
                         }
                     }
-                },
-                Response::Image { generation, page, kind, scale, size, rgba } if generation == doc.generation => {
+                }
+                Response::Image {
+                    generation,
+                    page,
+                    kind,
+                    scale,
+                    size,
+                    rgba,
+                } if generation == doc.generation => {
                     let image = egui::ColorImage::from_rgba_premultiplied(size, &rgba);
-                    let handle = ctx.load_texture(format!("p{page}-{kind:?}"), image, egui::TextureOptions::LINEAR);
+                    let handle = ctx.load_texture(
+                        format!("p{page}-{kind:?}"),
+                        image,
+                        egui::TextureOptions::LINEAR,
+                    );
                     doc.textures.insert((page, kind), Tex { scale, handle });
                     if doc.pending.get(&(page, kind)) == Some(&scale) {
                         doc.pending.remove(&(page, kind));
                     }
                 }
-                Response::Failed { generation, page, kind } if generation == doc.generation => {
+                Response::Failed {
+                    generation,
+                    page,
+                    kind,
+                } if generation == doc.generation => {
                     doc.failed.insert(page);
                     doc.pending.remove(&(page, kind));
                 }
@@ -1883,7 +2393,12 @@ impl eframe::App for PerkamentApp {
                 self.dialog = Some(Dialog::Unsaved(After::Quit));
             }
         }
-        if let Some(path) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| Some(f.path().to_path_buf()))) {
+        if let Some(path) = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .first()
+                .and_then(|f| Some(f.path().to_path_buf()))
+        }) {
             actions.push(Action::OpenPath(path));
         }
         if self.dialog.is_none() {
@@ -1903,7 +2418,10 @@ impl eframe::App for PerkamentApp {
                     if let Some(doc) = &self.doc {
                         let page = tf(
                             "st.page_of",
-                            &[("n", &(doc.current + 1).to_string()), ("N", &pdfops::page_count(&doc.pdf).to_string())],
+                            &[
+                                ("n", &(doc.current + 1).to_string()),
+                                ("N", &pdfops::page_count(&doc.pdf).to_string()),
+                            ],
                         );
                         ui.label(format!("{page}  ·  {:.0}%", self.zoom * 100.0));
                     }
@@ -1922,7 +2440,11 @@ impl eframe::App for PerkamentApp {
                 .size_range(220.0..=480.0)
                 .show(ui, |ui| self.side_panel(ui, &mut actions));
         }
-        let background = if ui.visuals().dark_mode { Color32::from_gray(38) } else { Color32::from_gray(205) };
+        let background = if ui.visuals().dark_mode {
+            Color32::from_gray(38)
+        } else {
+            Color32::from_gray(205)
+        };
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(background))
             .show(ui, |ui| {
@@ -1939,7 +2461,12 @@ impl eframe::App for PerkamentApp {
         }
 
         let title = match &self.doc {
-            Some(doc) => format!("{}{} - {}", if doc.dirty() { "• " } else { "" }, doc.name(), pdfops::APP_NAME),
+            Some(doc) => format!(
+                "{}{} - {}",
+                if doc.dirty() { "• " } else { "" },
+                doc.name(),
+                pdfops::APP_NAME
+            ),
             None => pdfops::APP_NAME.to_string(),
         };
         if title != self.title {

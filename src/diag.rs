@@ -24,7 +24,10 @@ const STILL_STARTING: u64 = 20;
 pub const SOFTWARE: u8 = 1;
 
 fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// Datum en tijd in UTC (burgerlijke datum volgens het algoritme van Howard Hinnant).
@@ -38,7 +41,12 @@ fn stamp(secs: u64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
-    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
 }
 
 /// Voegt een regel toe aan het logboek. Mislukt dat, dan gaat de app gewoon door.
@@ -50,8 +58,18 @@ pub fn log(message: impl AsRef<str>) {
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_LOG) {
         let _ = std::fs::remove_file(&path);
     }
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(file, "{} [{}] {}", stamp(now()), std::process::id(), message.as_ref());
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(
+            file,
+            "{} [{}] {}",
+            stamp(now()),
+            std::process::id(),
+            message.as_ref()
+        );
     }
 }
 
@@ -61,7 +79,10 @@ pub fn install_panic_hook() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let thread = std::thread::current();
-        log(format!("PANIC in thread '{}': {info}", thread.name().unwrap_or("?")));
+        log(format!(
+            "PANIC in thread '{}': {info}",
+            thread.name().unwrap_or("?")
+        ));
         previous(info);
     }));
 }

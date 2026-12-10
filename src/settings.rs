@@ -5,7 +5,11 @@ use std::path::PathBuf;
 
 /// Map voor instellingen, volgens de gewoonte van het platform.
 pub(crate) fn config_dir() -> Option<PathBuf> {
-    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let var = |name: &str| {
+        std::env::var_os(name)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
     if cfg!(target_os = "macos") {
         var("HOME").map(|home| home.join("Library/Application Support/Perkament"))
     } else if cfg!(windows) {
@@ -38,7 +42,9 @@ pub fn save_language(lang: Lang) {
 }
 
 pub(crate) fn read(name: &str) -> Option<String> {
-    std::fs::read_to_string(config_dir()?.join(name)).ok().map(|s| s.trim().to_string())
+    std::fs::read_to_string(config_dir()?.join(name))
+        .ok()
+        .map(|s| s.trim().to_string())
 }
 
 pub(crate) fn write(name: &str, value: &str) {
@@ -58,12 +64,17 @@ pub fn set_auto_update(on: bool) {
 }
 
 fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// Is de laatste automatische controle langer dan een dag geleden?
 pub fn update_check_due() -> bool {
-    let last = read("last-update-check").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    let last = read("last-update-check")
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
     now().saturating_sub(last) > 24 * 3600
 }
 

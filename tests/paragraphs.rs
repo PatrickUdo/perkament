@@ -1,5 +1,5 @@
 //! Alinea's bewerken zoals in een tekstverwerker: regels toevoegen, wijzigen, weghalen.
-use lopdf::{dictionary, Document, Object, Stream};
+use lopdf::{Document, Object, Stream, dictionary};
 use perkament::pdfops;
 use perkament::textedit::{self, Replaced, TextLine};
 
@@ -22,7 +22,12 @@ fn build() -> Document {
         "Resources" => dictionary! { "Font" => dictionary! { "F1" => f1, "F2" => f2 } },
         "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
     });
-    doc.objects.insert(pages_id, Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => vec![p.into()], "Count" => 1 }));
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(
+            dictionary! { "Type" => "Pages", "Kids" => vec![p.into()], "Count" => 1 },
+        ),
+    );
     let cat = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
     doc.trailer.set("Root", cat);
     let mut out = vec![];
@@ -37,7 +42,10 @@ fn lines(doc: &Document) -> Vec<TextLine> {
 fn block(doc: &Document, clicked: &str) -> Vec<TextLine> {
     let all = lines(doc);
     let index = all.iter().position(|l| l.text == clicked).unwrap();
-    textedit::paragraph(&all, index).into_iter().map(|i| all[i].clone()).collect()
+    textedit::paragraph(&all, index)
+        .into_iter()
+        .map(|i| all[i].clone())
+        .collect()
 }
 
 fn texts(block: &[TextLine]) -> Vec<&str> {
@@ -45,7 +53,10 @@ fn texts(block: &[TextLine]) -> Vec<&str> {
 }
 
 fn baseline(doc: &Document, text: &str) -> f32 {
-    let line = lines(doc).into_iter().find(|l| l.text == text).unwrap_or_else(|| panic!("{text:?} ontbreekt"));
+    let line = lines(doc)
+        .into_iter()
+        .find(|l| l.text == text)
+        .unwrap_or_else(|| panic!("{text:?} ontbreekt"));
     // quad[0] ligt 0,24 lettergrootte onder de basislijn.
     line.quad[0].1 + 0.24 * 11.0
 }
@@ -54,7 +65,10 @@ fn baseline(doc: &Document, text: &str) -> f32 {
 fn a_click_selects_the_whole_paragraph_and_nothing_else() {
     let doc = build();
     for clicked in ["Eerste regel van de alinea", "Tweede regel", "Derde regel"] {
-        assert_eq!(texts(&block(&doc, clicked)), ["Eerste regel van de alinea", "Tweede regel", "Derde regel"]);
+        assert_eq!(
+            texts(&block(&doc, clicked)),
+            ["Eerste regel van de alinea", "Tweede regel", "Derde regel"]
+        );
     }
     assert_eq!(texts(&block(&doc, "Kop")), ["Kop"]);
     assert_eq!(texts(&block(&doc, "Andere kolom")), ["Andere kolom"]);
@@ -65,8 +79,13 @@ fn a_click_selects_the_whole_paragraph_and_nothing_else() {
 fn enter_adds_a_line_below_in_the_same_font_and_spacing() {
     let mut doc = build();
     let b = block(&doc, "Tweede regel");
-    let outcome =
-        textedit::replace_block(&mut doc, 0, &b, "Eerste regel van de alinea\nTweede regel\nDerde regel\nVierde regel").unwrap();
+    let outcome = textedit::replace_block(
+        &mut doc,
+        0,
+        &b,
+        "Eerste regel van de alinea\nTweede regel\nDerde regel\nVierde regel",
+    )
+    .unwrap();
     assert_eq!(outcome, Replaced::OriginalFont);
     assert!((baseline(&doc, "Vierde regel") - (700.0 - 3.0 * 13.0)).abs() < 0.05);
     // De nieuwe regel hoort er nu bij: nog een keer bewerken pakt alle vier.
@@ -77,7 +96,13 @@ fn enter_adds_a_line_below_in_the_same_font_and_spacing() {
 fn lines_can_be_changed_removed_and_left_alone() {
     let mut doc = build();
     let b = block(&doc, "Eerste regel van de alinea");
-    textedit::replace_block(&mut doc, 0, &b, "Eerste regel van de alinea\nTweede, nu aangepast").unwrap();
+    textedit::replace_block(
+        &mut doc,
+        0,
+        &b,
+        "Eerste regel van de alinea\nTweede, nu aangepast",
+    )
+    .unwrap();
     let all: Vec<String> = lines(&doc).into_iter().map(|l| l.text).collect();
     assert!(all.contains(&"Eerste regel van de alinea".to_string()));
     assert!(all.contains(&"Tweede, nu aangepast".to_string()));
@@ -89,7 +114,13 @@ fn lines_can_be_changed_removed_and_left_alone() {
 fn an_empty_line_in_between_leaves_room() {
     let mut doc = build();
     let b = block(&doc, "Derde regel");
-    textedit::replace_block(&mut doc, 0, &b, "Eerste regel van de alinea\nTweede regel\nDerde regel\n\nNa een witregel").unwrap();
+    textedit::replace_block(
+        &mut doc,
+        0,
+        &b,
+        "Eerste regel van de alinea\nTweede regel\nDerde regel\n\nNa een witregel",
+    )
+    .unwrap();
     assert!((baseline(&doc, "Na een witregel") - (700.0 - 4.0 * 13.0)).abs() < 0.05);
 }
 
@@ -98,7 +129,13 @@ fn nothing_changes_without_changes() {
     let mut doc = build();
     let before = doc.get_page_content(pdfops::page_ids(&doc)[0]);
     let b = block(&doc, "Derde regel");
-    textedit::replace_block(&mut doc, 0, &b, "Eerste regel van de alinea\nTweede regel\nDerde regel\n").unwrap();
+    textedit::replace_block(
+        &mut doc,
+        0,
+        &b,
+        "Eerste regel van de alinea\nTweede regel\nDerde regel\n",
+    )
+    .unwrap();
     assert_eq!(doc.get_page_content(pdfops::page_ids(&doc)[0]), before);
 }
 
@@ -114,12 +151,20 @@ fn a_single_line_gets_a_sensible_line_spacing() {
 fn new_lines_render() {
     let mut doc = build();
     let b = block(&doc, "Derde regel");
-    textedit::replace_block(&mut doc, 0, &b, "Eerste regel van de alinea\nTweede regel\nDerde regel\nVierde regel").unwrap();
+    textedit::replace_block(
+        &mut doc,
+        0,
+        &b,
+        "Eerste regel van de alinea\nTweede regel\nDerde regel\nVierde regel",
+    )
+    .unwrap();
     let bytes = pdfops::to_bytes(&mut doc).unwrap();
     let png = perkament::render::render_png(bytes, 0, 1.0).unwrap();
     let img = image::load_from_memory(&png).unwrap().to_luma8();
     // Rij net boven de basislijn van de vierde regel (PDF y=661, beeld y=842-661).
     let row = 842 - 661 - 3;
-    let dark = (72..200).filter(|x| img.get_pixel(*x, row)[0] < 128).count();
+    let dark = (72..200)
+        .filter(|x| img.get_pixel(*x, row)[0] < 128)
+        .count();
     assert!(dark > 5, "geen inkt op de nieuwe regel");
 }

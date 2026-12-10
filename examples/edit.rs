@@ -7,7 +7,10 @@ fn main() -> anyhow::Result<()> {
     let lines = textedit::text_lines(&doc, 0)?;
     if args.len() < 4 {
         for (i, l) in lines.iter().enumerate() {
-            println!("{i:3} [{:6.1},{:6.1}] {:?}", l.quad[0].0, l.quad[0].1, l.text);
+            println!(
+                "{i:3} [{:6.1},{:6.1}] {:?}",
+                l.quad[0].0, l.quad[0].1, l.text
+            );
         }
         return Ok(());
     }

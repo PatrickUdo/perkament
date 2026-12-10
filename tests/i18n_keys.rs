@@ -22,10 +22,17 @@ fn every_used_key_exists() {
                     continue;
                 }
                 let key = &rest[..rest.find('"').unwrap()];
-                assert!(known.contains(key), "{}: onbekende vertaalsleutel {key:?}", path.display());
+                assert!(
+                    known.contains(key),
+                    "{}: onbekende vertaalsleutel {key:?}",
+                    path.display()
+                );
                 checked += 1;
             }
         }
     }
-    assert!(checked > 20, "te weinig sleutels gevonden ({checked}); klopt de scan nog?");
+    assert!(
+        checked > 20,
+        "te weinig sleutels gevonden ({checked}); klopt de scan nog?"
+    );
 }

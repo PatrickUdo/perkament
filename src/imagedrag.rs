@@ -8,13 +8,22 @@ const MIN_SIDE: f32 = 12.0;
 
 /// De vier hoeken in de volgorde linksboven, rechtsboven, rechtsonder, linksonder.
 pub fn corners(rect: Rect) -> [Pos2; 4] {
-    [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom()]
+    [
+        rect.left_top(),
+        rect.right_top(),
+        rect.right_bottom(),
+        rect.left_bottom(),
+    ]
 }
 
 /// Verschuift `start` met `delta`, zonder dat de afbeelding de pagina verlaat.
 pub fn moved(start: Rect, delta: Vec2, page: Vec2) -> Rect {
-    let dx = delta.x.clamp(-start.min.x, (page.x - start.max.x).max(-start.min.x));
-    let dy = delta.y.clamp(-start.min.y, (page.y - start.max.y).max(-start.min.y));
+    let dx = delta
+        .x
+        .clamp(-start.min.x, (page.x - start.max.x).max(-start.min.x));
+    let dy = delta
+        .y
+        .clamp(-start.min.y, (page.y - start.max.y).max(-start.min.y));
     start.translate(Vec2::new(dx, dy))
 }
 
@@ -24,12 +33,23 @@ pub fn resized(start: Rect, corner: usize, pointer: Pos2, page: Vec2) -> Rect {
     let points = corners(start);
     let anchor = points[(corner + 2) % 4];
     let dragged = points[corner % 4];
-    let (sx, sy) = ((dragged.x - anchor.x).signum(), (dragged.y - anchor.y).signum());
+    let (sx, sy) = (
+        (dragged.x - anchor.x).signum(),
+        (dragged.y - anchor.y).signum(),
+    );
     let (w, h) = (start.width().max(0.01), start.height().max(0.01));
     let wanted = ((pointer.x - anchor.x) * sx / w).max((pointer.y - anchor.y) * sy / h);
     // Ruimte tussen het ankerpunt en de paginarand in de richting waarin geschaald wordt.
-    let room_x = if sx > 0.0 { page.x - anchor.x } else { anchor.x };
-    let room_y = if sy > 0.0 { page.y - anchor.y } else { anchor.y };
+    let room_x = if sx > 0.0 {
+        page.x - anchor.x
+    } else {
+        anchor.x
+    };
+    let room_y = if sy > 0.0 {
+        page.y - anchor.y
+    } else {
+        anchor.y
+    };
     let largest = (room_x / w).min(room_y / h).max(0.01);
     let smallest = (MIN_SIDE / w.min(h)).min(largest);
     let scale = wanted.clamp(smallest, largest);
@@ -49,9 +69,18 @@ mod tests {
     #[test]
     fn moving_stays_on_the_page() {
         let start = rect(50.0, 60.0, 200.0, 100.0);
-        assert_eq!(moved(start, Vec2::new(30.0, 40.0), PAGE), rect(80.0, 100.0, 200.0, 100.0));
-        assert_eq!(moved(start, Vec2::new(-500.0, -500.0), PAGE), rect(0.0, 0.0, 200.0, 100.0));
-        assert_eq!(moved(start, Vec2::new(900.0, 900.0), PAGE), rect(200.0, 500.0, 200.0, 100.0));
+        assert_eq!(
+            moved(start, Vec2::new(30.0, 40.0), PAGE),
+            rect(80.0, 100.0, 200.0, 100.0)
+        );
+        assert_eq!(
+            moved(start, Vec2::new(-500.0, -500.0), PAGE),
+            rect(0.0, 0.0, 200.0, 100.0)
+        );
+        assert_eq!(
+            moved(start, Vec2::new(900.0, 900.0), PAGE),
+            rect(200.0, 500.0, 200.0, 100.0)
+        );
     }
 
     #[test]
@@ -77,6 +106,9 @@ mod tests {
         // Voorbij het ankerpunt trekken klapt de afbeelding niet om en maakt hem niet onzichtbaar.
         let r = resized(start, 2, Pos2::new(0.0, 0.0), PAGE);
         assert_eq!(r.min, start.min);
-        assert!((r.height() - 12.0).abs() < 1e-3 && (r.width() - 24.0).abs() < 1e-3, "{r:?}");
+        assert!(
+            (r.height() - 12.0).abs() < 1e-3 && (r.width() - 24.0).abs() < 1e-3,
+            "{r:?}"
+        );
     }
 }

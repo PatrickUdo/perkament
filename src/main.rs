@@ -22,7 +22,9 @@ use std::sync::Arc;
 fn configure_graphics(options: &mut eframe::NativeOptions, level: u8) {
     use eframe::egui_wgpu::WgpuSetup;
     use eframe::wgpu;
-    let WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup else { return };
+    let WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup else {
+        return;
+    };
     // De omgevingsvariabelen van wgpu blijven voorgaan, voor wie iets anders wil proberen.
     if cfg!(windows) && std::env::var_os("WGPU_BACKEND").is_none() {
         setup.instance_descriptor.backends = wgpu::Backends::DX12;
@@ -46,8 +48,14 @@ fn configure_graphics(options: &mut eframe::NativeOptions, level: u8) {
 
 fn main() -> eframe::Result {
     // Volgorde: PERKAMENT_LANG (handig bij testen), dan de bewaarde keuze, dan de systeemtaal.
-    let forced = std::env::var("PERKAMENT_LANG").ok().and_then(|code| i18n::Lang::from_code(&code));
-    i18n::set(forced.or_else(settings::load_language).unwrap_or_else(i18n::system_language));
+    let forced = std::env::var("PERKAMENT_LANG")
+        .ok()
+        .and_then(|code| i18n::Lang::from_code(&code));
+    i18n::set(
+        forced
+            .or_else(settings::load_language)
+            .unwrap_or_else(i18n::system_language),
+    );
     let args: Vec<String> = std::env::args().skip(1).collect();
 
     // Headless: `perkament --render in.pdf uitvoermap [schaal]`
@@ -62,7 +70,9 @@ fn main() -> eframe::Result {
     // Headless: `perkament --repair in.pdf uit.pdf` herstelt bestanden met de kleurfout van eerdere versies.
     if args.first().map(String::as_str) == Some("--repair") {
         let result = (|| -> anyhow::Result<usize> {
-            let [_, input, output] = &args[..] else { anyhow::bail!("{}", t("err.usage")) };
+            let [_, input, output] = &args[..] else {
+                anyhow::bail!("{}", t("err.usage"))
+            };
             let mut doc = pdfops::load(&std::fs::read(input)?)?;
             let fixed = perkament::textedit::repair_overlay_colors(&mut doc);
             std::fs::write(output, pdfops::to_bytes_for_saving(&doc)?)?;
@@ -81,7 +91,12 @@ fn main() -> eframe::Result {
     // Headless: `perkament --check-update` meldt of er een nieuwere release is.
     if args.first().map(String::as_str) == Some("--check-update") {
         match updater::check() {
-            Ok(Some(update)) => println!("build {}: {} (signed: {})", update.build, update.name, update.signed()),
+            Ok(Some(update)) => println!(
+                "build {}: {} (signed: {})",
+                update.build,
+                update.name,
+                update.signed()
+            ),
             Ok(None) => println!("{}", t("upd.up_to_date")),
             Err(e) => {
                 eprintln!("{}: {e}", t("err.prefix"));
@@ -141,7 +156,10 @@ fn main() -> eframe::Result {
         let retry = diag::start_failed(&error.to_string());
         if retry && std::env::var_os("PERKAMENT_RELAUNCHED").is_none() {
             if let Ok(exe) = std::env::current_exe() {
-                let _ = std::process::Command::new(exe).args(&args).env("PERKAMENT_RELAUNCHED", "1").spawn();
+                let _ = std::process::Command::new(exe)
+                    .args(&args)
+                    .env("PERKAMENT_RELAUNCHED", "1")
+                    .spawn();
             }
         }
     }
@@ -155,7 +173,8 @@ fn render_cli(args: &[String]) -> Result<(), String> {
     let scale: f32 = rest.first().and_then(|s| s.parse().ok()).unwrap_or(2.0);
     let bytes = std::fs::read(input).map_err(|e| e.to_string())?;
     let mut doc = pdfops::load(&bytes).map_err(|e| e.to_string())?;
-    let bytes = pdfops::to_render_bytes(&mut doc, &mut Default::default()).map_err(|e| e.to_string())?;
+    let bytes =
+        pdfops::to_render_bytes(&mut doc, &mut Default::default()).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
     for page in 0..pdfops::page_count(&doc) {
         let png = render::render_png(bytes.clone(), page, scale)?;

@@ -12,16 +12,16 @@
 //!   en de pagina als mislukt gemeld. De losgelaten thread blijft tot het
 //!   afsluiten rekenen, maar houdt de rest niet meer op.
 
-use hayro::hayro_interpret::util::TransformExt;
 use hayro::hayro_interpret::InterpreterSettings;
-use hayro::hayro_syntax::page::Page;
+use hayro::hayro_interpret::util::TransformExt;
 use hayro::hayro_syntax::Pdf;
+use hayro::hayro_syntax::page::Page;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
 use std::collections::HashSet;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -58,29 +58,62 @@ impl PageGeom {
             return (x, y);
         }
         let (x, y) = (x as f64 - e, y as f64 - f);
-        let (px, py) = (((d * x - c * y) / det) as f32, ((a * y - b * x) / det) as f32);
-        if px.is_finite() && py.is_finite() { (px, py) } else { (0.0, 0.0) }
+        let (px, py) = (
+            ((d * x - c * y) / det) as f32,
+            ((a * y - b * x) / det) as f32,
+        );
+        if px.is_finite() && py.is_finite() {
+            (px, py)
+        } else {
+            (0.0, 0.0)
+        }
     }
 }
 
 enum Request {
-    Load { generation: u64, bytes: Arc<Vec<u8>> },
-    Render { generation: u64, page: usize, scale: f32, kind: Kind },
+    Load {
+        generation: u64,
+        bytes: Arc<Vec<u8>>,
+    },
+    Render {
+        generation: u64,
+        page: usize,
+        scale: f32,
+        kind: Kind,
+    },
     /// Alleen deze pagina's van de hoofdweergave zijn nog gewenst.
     KeepMain(Vec<usize>),
 }
 
 pub enum Response {
-    Loaded { generation: u64, pages: Result<Vec<PageGeom>, String> },
-    Image { generation: u64, page: usize, kind: Kind, scale: f32, size: [usize; 2], rgba: Vec<u8> },
+    Loaded {
+        generation: u64,
+        pages: Result<Vec<PageGeom>, String>,
+    },
+    Image {
+        generation: u64,
+        page: usize,
+        kind: Kind,
+        scale: f32,
+        size: [usize; 2],
+        rgba: Vec<u8>,
+    },
     /// De pagina kon niet worden weergegeven (vastgelopen, gecrasht of zonder zinnige afmetingen).
-    Failed { generation: u64, page: usize, kind: Kind },
+    Failed {
+        generation: u64,
+        page: usize,
+        kind: Kind,
+    },
 }
 
 fn geometry(page: &Page<'_>) -> PageGeom {
     let (w, h) = page.render_dimensions();
     let sane = |v: f32| if v.is_finite() && v >= 1.0 { v } else { 1.0 };
-    PageGeom { w: sane(w), h: sane(h), to_view: page.initial_transform(true).to_kurbo().as_coeffs() }
+    PageGeom {
+        w: sane(w),
+        h: sane(h),
+        to_view: page.initial_transform(true).to_kurbo().as_coeffs(),
+    }
 }
 
 /// De schaal waarmee de pagina binnen de grenzen blijft, of `None` als dat niet kan.
@@ -95,7 +128,11 @@ fn safe_scale(w: f32, h: f32, wanted: f32) -> Option<f32> {
     (w.max(h) * scale <= MAX_SIDE + 1.0).then_some(scale)
 }
 
-fn rasterize<'a>(page: &'a Page<'a>, cache: &RenderCache<'a>, scale: f32) -> Option<hayro::vello_cpu::Pixmap> {
+fn rasterize<'a>(
+    page: &'a Page<'a>,
+    cache: &RenderCache<'a>,
+    scale: f32,
+) -> Option<hayro::vello_cpu::Pixmap> {
     let (w, h) = page.render_dimensions();
     let scale = safe_scale(w, h, scale)?;
     let pixmap = hayro::render(
@@ -103,7 +140,11 @@ fn rasterize<'a>(page: &'a Page<'a>, cache: &RenderCache<'a>, scale: f32) -> Opt
         cache,
         &InterpreterSettings::default(),
         &RenderSettings::default(),
-        &PixmapSettings { x_scale: scale, y_scale: scale, bg_color: WHITE },
+        &PixmapSettings {
+            x_scale: scale,
+            y_scale: scale,
+            bg_color: WHITE,
+        },
     );
     (pixmap.width() > 0 && pixmap.height() > 0).then_some(pixmap)
 }
@@ -141,7 +182,12 @@ fn start_worker(responses: Sender<Response>, notify: Notify) -> Worker {
     Worker { tx, state }
 }
 
-fn worker_loop(rx: Receiver<Request>, responses: Sender<Response>, state: Arc<WorkerState>, notify: Notify) {
+fn worker_loop(
+    rx: Receiver<Request>,
+    responses: Sender<Response>,
+    state: Arc<WorkerState>,
+    notify: Notify,
+) {
     let mut current: Option<(u64, Pdf)> = None;
     let mut queue: Vec<Request> = Vec::new();
     let send = |response: Response| {
@@ -162,9 +208,15 @@ fn worker_loop(rx: Receiver<Request>, responses: Sender<Response>, state: Arc<Wo
         queue.extend(rx.try_iter());
 
         // Het nieuwste document wint; oudere renderverzoeken vervallen.
-        if let Some(pos) = queue.iter().rposition(|r| matches!(r, Request::Load { .. })) {
-            let Request::Load { generation, bytes } = queue.remove(pos) else { unreachable!() };
-            queue.retain(|r| matches!(r, Request::Render { generation: g, .. } if *g == generation));
+        if let Some(pos) = queue
+            .iter()
+            .rposition(|r| matches!(r, Request::Load { .. }))
+        {
+            let Request::Load { generation, bytes } = queue.remove(pos) else {
+                unreachable!()
+            };
+            queue
+                .retain(|r| matches!(r, Request::Render { generation: g, .. } if *g == generation));
             let pages = match catch_unwind(AssertUnwindSafe(|| Pdf::new(bytes))) {
                 Ok(Ok(pdf)) => {
                     let geoms = pdf.pages().iter().map(geometry).collect();
@@ -186,10 +238,19 @@ fn worker_loop(rx: Receiver<Request>, responses: Sender<Response>, state: Arc<Wo
             continue;
         }
         // Pagina's die uit beeld zijn geraakt hoeven niet meer.
-        if let Some(pos) = queue.iter().rposition(|r| matches!(r, Request::KeepMain(_))) {
-            let Request::KeepMain(keep) = queue.remove(pos) else { unreachable!() };
+        if let Some(pos) = queue
+            .iter()
+            .rposition(|r| matches!(r, Request::KeepMain(_)))
+        {
+            let Request::KeepMain(keep) = queue.remove(pos) else {
+                unreachable!()
+            };
             queue.retain(|r| match r {
-                Request::Render { kind: Kind::Main, page, .. } => keep.contains(page),
+                Request::Render {
+                    kind: Kind::Main,
+                    page,
+                    ..
+                } => keep.contains(page),
                 Request::KeepMain(_) => false,
                 _ => true,
             });
@@ -201,33 +262,74 @@ fn worker_loop(rx: Receiver<Request>, responses: Sender<Response>, state: Arc<Wo
             continue;
         };
         // Het laatst gevraagde van de hoofdweergave eerst (daar kijkt de gebruiker naar), dan miniaturen.
-        let pos = queue.iter().rposition(|r| matches!(r, Request::Render { kind: Kind::Main, .. })).unwrap_or(0);
-        let Request::Render { generation, page, scale, kind } = queue.remove(pos) else { continue };
-        let superseded = queue
+        let pos = queue
             .iter()
-            .any(|r| matches!(r, Request::Render { page: p, kind: k, .. } if *p == page && *k == kind));
+            .rposition(|r| {
+                matches!(
+                    r,
+                    Request::Render {
+                        kind: Kind::Main,
+                        ..
+                    }
+                )
+            })
+            .unwrap_or(0);
+        let Request::Render {
+            generation,
+            page,
+            scale,
+            kind,
+        } = queue.remove(pos)
+        else {
+            continue;
+        };
+        let superseded = queue.iter().any(
+            |r| matches!(r, Request::Render { page: p, kind: k, .. } if *p == page && *k == kind),
+        );
         if generation != *doc_gen || superseded {
             continue;
         }
         let Some(p) = pdf.pages().get(page) else {
-            if !send(Response::Failed { generation, page, kind }) {
+            if !send(Response::Failed {
+                generation,
+                page,
+                kind,
+            }) {
                 return;
             }
             continue;
         };
-        *state.current.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some(Job { generation, page, kind, started: Instant::now() });
+        *state.current.lock().unwrap_or_else(|e| e.into_inner()) = Some(Job {
+            generation,
+            page,
+            kind,
+            started: Instant::now(),
+        });
         // Een crash in de renderbibliotheek mag alleen deze pagina kosten.
         let rendered = catch_unwind(AssertUnwindSafe(|| {
             let cache = RenderCache::new();
             rasterize(p, &cache, scale).map(|pixmap| {
-                ([pixmap.width() as usize, pixmap.height() as usize], pixmap.data_as_u8_slice().to_vec())
+                (
+                    [pixmap.width() as usize, pixmap.height() as usize],
+                    pixmap.data_as_u8_slice().to_vec(),
+                )
             })
         }));
         *state.current.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let response = match rendered {
-            Ok(Some((size, rgba))) => Response::Image { generation, page, kind, scale, size, rgba },
-            _ => Response::Failed { generation, page, kind },
+            Ok(Some((size, rgba))) => Response::Image {
+                generation,
+                page,
+                kind,
+                scale,
+                size,
+                rgba,
+            },
+            _ => Response::Failed {
+                generation,
+                page,
+                kind,
+            },
         };
         if !send(response) {
             return;
@@ -251,7 +353,14 @@ pub fn spawn(notify: impl Fn() + Send + Sync + 'static) -> Renderer {
     let (responses, incoming) = channel::<Response>();
     let notify: Notify = Arc::new(notify);
     let worker = start_worker(responses.clone(), notify.clone());
-    Renderer { worker, responses, incoming, notify, last_load: None, poisoned: HashSet::new() }
+    Renderer {
+        worker,
+        responses,
+        incoming,
+        notify,
+        last_load: None,
+        poisoned: HashSet::new(),
+    }
 }
 
 impl Renderer {
@@ -264,11 +373,20 @@ impl Renderer {
 
     pub fn request(&self, generation: u64, page: usize, scale: f32, kind: Kind) {
         if self.poisoned.contains(&(generation, page)) {
-            let _ = self.responses.send(Response::Failed { generation, page, kind });
+            let _ = self.responses.send(Response::Failed {
+                generation,
+                page,
+                kind,
+            });
             (self.notify)();
             return;
         }
-        let _ = self.worker.tx.send(Request::Render { generation, page, scale, kind });
+        let _ = self.worker.tx.send(Request::Render {
+            generation,
+            page,
+            scale,
+            kind,
+        });
     }
 
     /// Laat wachtende verzoeken voor de hoofdweergave vallen, behalve voor deze pagina's.
@@ -284,7 +402,12 @@ impl Renderer {
     /// Zo ja: thread loslaten, nieuwe starten, document opnieuw laden en de
     /// pagina teruggeven; die wordt voor deze documentversie niet meer geprobeerd.
     pub fn check_stuck(&mut self, timeout: Duration) -> Option<(u64, usize, Kind)> {
-        let job = (*self.worker.state.current.lock().unwrap_or_else(|e| e.into_inner()))?;
+        let job = (*self
+            .worker
+            .state
+            .current
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()))?;
         if job.started.elapsed() < timeout {
             return None;
         }
@@ -292,7 +415,10 @@ impl Renderer {
         self.worker = start_worker(self.responses.clone(), self.notify.clone());
         self.poisoned.insert((job.generation, job.page));
         if let Some((generation, bytes)) = &self.last_load {
-            let _ = self.worker.tx.send(Request::Load { generation: *generation, bytes: bytes.clone() });
+            let _ = self.worker.tx.send(Request::Load {
+                generation: *generation,
+                bytes: bytes.clone(),
+            });
         }
         Some((job.generation, job.page, job.kind))
     }
@@ -301,7 +427,10 @@ impl Renderer {
 /// Rendert één pagina synchroon naar PNG (voor de opdrachtregel en tests).
 pub fn render_png(bytes: Vec<u8>, page: usize, scale: f32) -> Result<Vec<u8>, String> {
     let pdf = Pdf::new(bytes).map_err(|e| format!("{e:?}"))?;
-    let p = pdf.pages().get(page).ok_or(crate::i18n::t("err.page_missing"))?;
+    let p = pdf
+        .pages()
+        .get(page)
+        .ok_or(crate::i18n::t("err.page_missing"))?;
     let cache = RenderCache::new();
     let pixmap = rasterize(p, &cache, scale).ok_or(crate::i18n::t("view.failed"))?;
     pixmap.into_png().map_err(|e| e.to_string())
@@ -309,16 +438,23 @@ pub fn render_png(bytes: Vec<u8>, page: usize, scale: f32) -> Result<Vec<u8>, St
 
 /// Als [`render_png`], maar geeft op als het langer duurt dan `timeout`, zodat
 /// de interface niet kan bevriezen op een pagina die de renderer laat vastlopen.
-pub fn render_png_with_timeout(bytes: Vec<u8>, page: usize, scale: f32, timeout: Duration) -> Result<Vec<u8>, String> {
+pub fn render_png_with_timeout(
+    bytes: Vec<u8>,
+    page: usize,
+    scale: f32,
+    timeout: Duration,
+) -> Result<Vec<u8>, String> {
     let (tx, rx) = channel();
     std::thread::Builder::new()
         .name("export".into())
         .spawn(move || {
             let result = catch_unwind(AssertUnwindSafe(|| render_png(bytes, page, scale)));
-            let _ = tx.send(result.unwrap_or_else(|_| Err(crate::i18n::t("view.failed").to_string())));
+            let _ =
+                tx.send(result.unwrap_or_else(|_| Err(crate::i18n::t("view.failed").to_string())));
         })
         .map_err(|e| e.to_string())?;
-    rx.recv_timeout(timeout).unwrap_or_else(|_| Err(crate::i18n::t("view.failed").to_string()))
+    rx.recv_timeout(timeout)
+        .unwrap_or_else(|_| Err(crate::i18n::t("view.failed").to_string()))
 }
 
 pub fn page_geometries(bytes: Vec<u8>) -> Result<Vec<PageGeom>, String> {

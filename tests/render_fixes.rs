@@ -1,5 +1,5 @@
 //! Regressietests voor de bevindingen uit het review van `render`.
-use lopdf::{dictionary, Document, Object, Stream};
+use lopdf::{Document, Object, Stream, dictionary};
 use perkament::render::{self, Kind, Response};
 use std::time::{Duration, Instant};
 
@@ -17,7 +17,10 @@ fn build(pages: &[(&[u8], [f32; 4])]) -> Vec<u8> {
         kids.push(Object::Reference(p));
     }
     let count = kids.len() as i64;
-    doc.objects.insert(pages_id, Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => count }));
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => count }),
+    );
     let cat = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
     doc.trailer.set("Root", cat);
     let mut out = vec![];
@@ -29,7 +32,11 @@ const A4: [f32; 4] = [0.0, 0.0, 595.0, 842.0];
 /// Streeppatronen waarop de renderbibliotheek eindeloos doorloopt.
 const HANGS: &[u8] = b"[0 0] 0 d 0 0 m 100 100 l S [-5 3] -9999999 d 0 0 m 100 100 l S";
 
-fn wait_for(r: &render::Renderer, limit: Duration, mut want: impl FnMut(&Response) -> bool) -> Option<Response> {
+fn wait_for(
+    r: &render::Renderer,
+    limit: Duration,
+    mut want: impl FnMut(&Response) -> bool,
+) -> Option<Response> {
     let start = Instant::now();
     while start.elapsed() < limit {
         match r.try_recv() {
@@ -46,7 +53,13 @@ fn stuck_page_is_abandoned_and_the_rest_keeps_working() {
     let bytes = build(&[(HANGS, A4), (b"0 0 100 100 re f", A4)]);
     let mut r = render::spawn(|| {});
     r.load(1, bytes);
-    assert!(wait_for(&r, Duration::from_secs(5), |x| matches!(x, Response::Loaded { .. })).is_some());
+    assert!(
+        wait_for(&r, Duration::from_secs(5), |x| matches!(
+            x,
+            Response::Loaded { .. }
+        ))
+        .is_some()
+    );
     r.request(1, 0, 1.0, Kind::Main);
 
     // De bewaker meldt de vastgelopen pagina zodra de tijd om is.
@@ -63,9 +76,22 @@ fn stuck_page_is_abandoned_and_the_rest_keeps_working() {
 
     // Daarna werkt de renderer weer, en de zieke pagina wordt niet opnieuw geprobeerd.
     r.request(1, 1, 1.0, Kind::Main);
-    assert!(wait_for(&r, Duration::from_secs(10), |x| matches!(x, Response::Image { page: 1, .. })).is_some(), "renderer herstelt niet");
+    assert!(
+        wait_for(&r, Duration::from_secs(10), |x| matches!(
+            x,
+            Response::Image { page: 1, .. }
+        ))
+        .is_some(),
+        "renderer herstelt niet"
+    );
     r.request(1, 0, 1.0, Kind::Main);
-    assert!(wait_for(&r, Duration::from_secs(2), |x| matches!(x, Response::Failed { page: 0, .. })).is_some());
+    assert!(
+        wait_for(&r, Duration::from_secs(2), |x| matches!(
+            x,
+            Response::Failed { page: 0, .. }
+        ))
+        .is_some()
+    );
     assert_eq!(r.check_stuck(Duration::from_millis(400)), None);
 }
 
@@ -80,15 +106,18 @@ fn export_with_timeout_does_not_block_forever() {
 #[test]
 fn degenerate_and_huge_pages_do_not_crash() {
     let cases: &[[f32; 4]] = &[
-        [0.0, 0.0, 0.2, 800.0],       // bijna geen breedte
-        [0.0, 0.0, 800.0, 0.3],       // bijna geen hoogte
+        [0.0, 0.0, 0.2, 800.0],         // bijna geen breedte
+        [0.0, 0.0, 800.0, 0.3],         // bijna geen hoogte
         [0.0, 0.0, 400000.0, 300000.0], // enorm
-        [0.0, 0.0, 2.0, 2.0],         // piepklein
+        [0.0, 0.0, 2.0, 2.0],           // piepklein
     ];
     for mb in cases {
         let bytes = build(&[(b"0 0 1 1 re f", *mb)]);
         let geoms = render::page_geometries(bytes.clone()).unwrap();
-        assert!(geoms[0].w >= 1.0 && geoms[0].h >= 1.0 && geoms[0].w.is_finite(), "{geoms:?}");
+        assert!(
+            geoms[0].w >= 1.0 && geoms[0].h >= 1.0 && geoms[0].w.is_finite(),
+            "{geoms:?}"
+        );
         for scale in [0.001, 1.0, 50.0] {
             // Mag slagen of netjes mislukken, maar nooit crashen of een lege afbeelding geven.
             if let Ok(png) = render::render_png(bytes.clone(), 0, scale) {
@@ -98,9 +127,15 @@ fn degenerate_and_huge_pages_do_not_crash() {
         let mut r = render::spawn(|| {});
         r.load(1, bytes);
         r.request(1, 0, 3.0, Kind::Thumb);
-        let resp = wait_for(&r, Duration::from_secs(20), |x| !matches!(x, Response::Loaded { .. })).expect("geen antwoord");
+        let resp = wait_for(&r, Duration::from_secs(20), |x| {
+            !matches!(x, Response::Loaded { .. })
+        })
+        .expect("geen antwoord");
         if let Response::Image { size, rgba, .. } = resp {
-            assert!(size[0] >= 1 && size[1] >= 1 && size[0] <= 6001 && size[1] <= 6001, "{size:?}");
+            assert!(
+                size[0] >= 1 && size[1] >= 1 && size[0] <= 6001 && size[1] <= 6001,
+                "{size:?}"
+            );
             assert_eq!(rgba.len(), size[0] * size[1] * 4);
         }
     }
@@ -108,10 +143,18 @@ fn degenerate_and_huge_pages_do_not_crash() {
 
 #[test]
 fn newest_main_request_is_served_first_and_stale_ones_are_dropped() {
-    let pages: Vec<(&[u8], [f32; 4])> = (0..12).map(|_| (b"0 0 100 100 re f".as_slice(), A4)).collect();
+    let pages: Vec<(&[u8], [f32; 4])> = (0..12)
+        .map(|_| (b"0 0 100 100 re f".as_slice(), A4))
+        .collect();
     let mut r = render::spawn(|| {});
     r.load(1, build(&pages));
-    assert!(wait_for(&r, Duration::from_secs(5), |x| matches!(x, Response::Loaded { .. })).is_some());
+    assert!(
+        wait_for(&r, Duration::from_secs(5), |x| matches!(
+            x,
+            Response::Loaded { .. }
+        ))
+        .is_some()
+    );
     for page in 0..12 {
         r.request(1, page, 3.0, Kind::Main);
     }
@@ -128,5 +171,8 @@ fn newest_main_request_is_served_first_and_stale_ones_are_dropped() {
     }
     assert!(seen.contains(&10) && seen.contains(&11), "{seen:?}");
     // Hooguit een pagina die al bezig was mag er nog tussendoor komen.
-    assert!(seen.len() <= 4, "verlaten verzoeken zijn toch gerenderd: {seen:?}");
+    assert!(
+        seen.len() <= 4,
+        "verlaten verzoeken zijn toch gerenderd: {seen:?}"
+    );
 }

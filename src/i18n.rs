@@ -5,8 +5,8 @@
 //! kan gebruiken zonder dat de taal overal doorgegeven hoeft te worden.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lang {
@@ -43,8 +43,13 @@ impl Lang {
 
     /// Herkent "nl", "nl_NL.UTF-8", "de-DE" enzovoort.
     pub fn from_code(code: &str) -> Option<Lang> {
-        let prefix: String = code.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
-        Lang::ALL.into_iter().find(|l| l.code().eq_ignore_ascii_case(&prefix))
+        let prefix: String = code
+            .chars()
+            .take_while(|c| c.is_ascii_alphabetic())
+            .collect();
+        Lang::ALL
+            .into_iter()
+            .find(|l| l.code().eq_ignore_ascii_case(&prefix))
     }
 
     fn index(self) -> usize {
@@ -60,7 +65,10 @@ pub fn set(lang: Lang) {
 
 /// De taal van het besturingssysteem, of Engels als die niet wordt ondersteund.
 pub fn system_language() -> Lang {
-    sys_locale::get_locale().as_deref().and_then(Lang::from_code).unwrap_or(Lang::En)
+    sys_locale::get_locale()
+        .as_deref()
+        .and_then(Lang::from_code)
+        .unwrap_or(Lang::En)
 }
 
 pub fn current() -> Lang {
@@ -345,12 +353,26 @@ mod tests {
 
     #[test]
     fn table_is_complete_and_consistent() {
-        assert_eq!(table().len(), STRINGS.len(), "dubbele sleutel in de vertaaltabel");
+        assert_eq!(
+            table().len(),
+            STRINGS.len(),
+            "dubbele sleutel in de vertaaltabel"
+        );
         for (key, row) in STRINGS {
             for (lang, text) in Lang::ALL.iter().zip(row) {
-                assert!(!text.trim().is_empty(), "{key} mist een vertaling voor {lang:?}");
-                assert!(!text.contains('\u{2014}') && !text.contains('\u{2013}'), "{key} bevat een lang streepje");
-                assert_eq!(placeholders(text), placeholders(row[0]), "{key}: plaatshouders verschillen in {lang:?}");
+                assert!(
+                    !text.trim().is_empty(),
+                    "{key} mist een vertaling voor {lang:?}"
+                );
+                assert!(
+                    !text.contains('\u{2014}') && !text.contains('\u{2013}'),
+                    "{key} bevat een lang streepje"
+                );
+                assert_eq!(
+                    placeholders(text),
+                    placeholders(row[0]),
+                    "{key}: plaatshouders verschillen in {lang:?}"
+                );
             }
         }
     }

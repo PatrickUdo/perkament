@@ -1,12 +1,14 @@
 use lopdf::content::{Content, Operation};
-use lopdf::{dictionary, Document, Object, Stream};
+use lopdf::{Document, Object, Stream, dictionary};
 use perkament::pdfops::{self, AnnotKind, NewAnnot};
 use perkament::render;
 
 fn sample(pages: usize, label: &str) -> Vec<u8> {
     let mut doc = Document::with_version("1.5");
     let pages_id = doc.new_object_id();
-    let font = doc.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" });
+    let font = doc.add_object(
+        dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" },
+    );
     let res = doc.add_object(dictionary! { "Font" => dictionary! { "F1" => font } });
     let mut kids = vec![];
     for i in 0..pages {
@@ -14,20 +16,30 @@ fn sample(pages: usize, label: &str) -> Vec<u8> {
             Operation::new("BT", vec![]),
             Operation::new("Tf", vec!["F1".into(), 36.into()]),
             Operation::new("Td", vec![72.into(), 700.into()]),
-            Operation::new("Tj", vec![Object::string_literal(format!("{label} pagina {}", i + 1))]),
+            Operation::new(
+                "Tj",
+                vec![Object::string_literal(format!("{label} pagina {}", i + 1))],
+            ),
             Operation::new("ET", vec![]),
             Operation::new("rg", vec![0.2.into(), 0.4.into(), 0.8.into()]),
             Operation::new("re", vec![72.into(), 500.into(), 200.into(), 100.into()]),
             Operation::new("f", vec![]),
         ];
-        let c = doc.add_object(Stream::new(dictionary! {}, Content { operations: ops }.encode().unwrap()));
-        let p = doc.add_object(dictionary! { "Type" => "Page", "Parent" => pages_id, "Contents" => c });
+        let c = doc.add_object(Stream::new(
+            dictionary! {},
+            Content { operations: ops }.encode().unwrap(),
+        ));
+        let p =
+            doc.add_object(dictionary! { "Type" => "Page", "Parent" => pages_id, "Contents" => c });
         kids.push(Object::Reference(p));
     }
-    doc.objects.insert(pages_id, Object::Dictionary(dictionary! {
-        "Type" => "Pages", "Kids" => kids, "Count" => pages as i64,
-        "Resources" => res, "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
-    }));
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages", "Kids" => kids, "Count" => pages as i64,
+            "Resources" => res, "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+        }),
+    );
     let cat = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
     doc.trailer.set("Root", cat);
     let mut out = vec![];
@@ -43,7 +55,10 @@ fn end_to_end() {
     let mut doc = pdfops::load(&a).unwrap();
     assert_eq!(pdfops::page_count(&doc), 3);
 
-    assert_eq!(pdfops::insert_pdf(&mut doc, &sample(2, "Beta"), 1).unwrap(), 2);
+    assert_eq!(
+        pdfops::insert_pdf(&mut doc, &sample(2, "Beta"), 1).unwrap(),
+        2
+    );
     assert_eq!(pdfops::page_count(&doc), 5);
     let texts: Vec<String> = (0..5).map(|i| pdfops::page_text(&doc, i)).collect();
     assert!(texts[0].contains("Alfa pagina 1"), "{texts:?}");
@@ -60,15 +75,42 @@ fn end_to_end() {
     pdfops::insert_blank_page(&mut doc, 4).unwrap();
     assert_eq!(pdfops::page_count(&doc), 5);
 
-    let mk = |kind, rect, text: &str| NewAnnot { kind, rect, color: [1.0, 0.85, 0.1], text: text.into(), points: vec![] };
-    pdfops::add_annotation(&mut doc, 0, &mk(AnnotKind::Highlight, [70.0, 690.0, 420.0, 735.0], "")).unwrap();
-    pdfops::add_annotation(&mut doc, 0, &mk(AnnotKind::Rectangle, [60.0, 490.0, 290.0, 610.0], "")).unwrap();
-    pdfops::add_annotation(&mut doc, 0, &mk(AnnotKind::Note, [400.0, 580.0, 400.0, 600.0], "Controleer dit \u{2014} één €")).unwrap();
+    let mk = |kind, rect, text: &str| NewAnnot {
+        kind,
+        rect,
+        color: [1.0, 0.85, 0.1],
+        text: text.into(),
+        points: vec![],
+    };
+    pdfops::add_annotation(
+        &mut doc,
+        0,
+        &mk(AnnotKind::Highlight, [70.0, 690.0, 420.0, 735.0], ""),
+    )
+    .unwrap();
+    pdfops::add_annotation(
+        &mut doc,
+        0,
+        &mk(AnnotKind::Rectangle, [60.0, 490.0, 290.0, 610.0], ""),
+    )
+    .unwrap();
+    pdfops::add_annotation(
+        &mut doc,
+        0,
+        &mk(
+            AnnotKind::Note,
+            [400.0, 580.0, 400.0, 600.0],
+            "Controleer dit \u{2014} één €",
+        ),
+    )
+    .unwrap();
     pdfops::add_annotation(&mut doc, 0, &mk(AnnotKind::FreeText, [300.0, 380.0, 520.0, 400.0],
         "Dit is een tekstvak met genoeg woorden om over meerdere regels te lopen: café, naïef, €5.")).unwrap();
     let mut ink = mk(AnnotKind::Ink, [0.0; 4], "");
     ink.color = [0.9, 0.1, 0.1];
-    ink.points = (0..60).map(|i| (80.0 + i as f32 * 5.0, 300.0 + (i as f32 * 0.4).sin() * 30.0)).collect();
+    ink.points = (0..60)
+        .map(|i| (80.0 + i as f32 * 5.0, 300.0 + (i as f32 * 0.4).sin() * 30.0))
+        .collect();
     let ink_id = pdfops::add_annotation(&mut doc, 0, &ink).unwrap();
     let annots = pdfops::list_annotations(&doc);
     assert_eq!(annots.len(), 5);
@@ -97,7 +139,10 @@ fn end_to_end() {
 
     let geoms = render::page_geometries(saved.clone()).unwrap();
     assert_eq!(geoms.len(), 5);
-    assert!((geoms[0].w - 595.0).abs() < 1.0 && (geoms[1].w - 842.0).abs() < 1.0, "{geoms:?}");
+    assert!(
+        (geoms[0].w - 595.0).abs() < 1.0 && (geoms[1].w - 842.0).abs() < 1.0,
+        "{geoms:?}"
+    );
     let (x, y) = geoms[1].view_to_pdf(10.0, 20.0);
     let (vx, vy) = geoms[1].pdf_to_view(x, y);
     assert!((vx - 10.0).abs() < 0.01 && (vy - 20.0).abs() < 0.01);
@@ -119,7 +164,10 @@ fn edit_existing_text() {
     let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
     assert_eq!(texts, vec!["Alfa pagina 1", "Pagina 1 van 2"]);
     let q = lines[0].quad;
-    assert!((q[0].0 - 72.0).abs() < 0.5 && q[0].1 < 700.0 && q[2].1 > 720.0, "{q:?}");
+    assert!(
+        (q[0].0 - 72.0).abs() < 0.5 && q[0].1 < 700.0 && q[2].1 > 720.0,
+        "{q:?}"
+    );
     assert!(q[1].0 > 250.0 && q[1].0 < 330.0, "breedte: {q:?}");
 
     let r = textedit::replace_line(&mut doc, 0, &lines[0], "Nieuwe titel hier").unwrap();
@@ -134,5 +182,9 @@ fn edit_existing_text() {
 
     let saved = pdfops::to_bytes_for_saving(&doc).unwrap();
     std::fs::write(out.join("textedit.pdf"), &saved).unwrap();
-    std::fs::write(out.join("textedit0.png"), render::render_png(saved, 0, 1.0).unwrap()).unwrap();
+    std::fs::write(
+        out.join("textedit0.png"),
+        render::render_png(saved, 0, 1.0).unwrap(),
+    )
+    .unwrap();
 }

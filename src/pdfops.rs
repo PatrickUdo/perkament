@@ -6,8 +6,8 @@
 //! een kwestie van de `Kids`-lijst herschrijven.
 
 use crate::i18n::{t, tf};
-use anyhow::{anyhow, bail, Context, Result};
-use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, Stream, StringFormat};
+use anyhow::{Context, Result, anyhow, bail};
+use lopdf::{Dictionary, Document, Object, ObjectId, Stream, StringFormat, dictionary};
 use std::collections::{HashMap, HashSet};
 
 pub const APP_NAME: &str = "Perkament";
@@ -17,14 +17,16 @@ pub const APP_NAME: &str = "Perkament";
 // ---------------------------------------------------------------------------
 
 pub fn load(bytes: &[u8]) -> Result<Document> {
-    let options = lopdf::LoadOptions { max_decompressed_size: Some(MAX_STREAM_BYTES as usize), ..Default::default() };
+    let options = lopdf::LoadOptions {
+        max_decompressed_size: Some(MAX_STREAM_BYTES as usize),
+        ..Default::default()
+    };
     // Een paniek in de parser (kwaadaardig bestand) wordt een foutmelding, geen crash.
     let mut doc = guarded(|| Document::load_mem_with_options(bytes, options))
         .ok_or_else(|| anyhow!(t("err.pdf_read")))?
         .context(t("err.pdf_read"))?;
     if doc.is_encrypted() {
-        doc.decrypt("")
-            .map_err(|_| anyhow!(t("err.password")))?;
+        doc.decrypt("").map_err(|_| anyhow!(t("err.password")))?;
     }
     flatten_page_tree(&mut doc)?;
     Ok(doc)
@@ -75,7 +77,8 @@ pub type StreamChecks = HashMap<ObjectId, (usize, bool)>;
 /// Geeft `None` als de data na `limit` bytes nog doorgaat.
 fn inflated_size(data: &[u8], limit: u64) -> Option<u64> {
     use std::io::Read;
-    let count = |reader: &mut dyn Read| std::io::copy(&mut reader.take(limit + 1), &mut std::io::sink());
+    let count =
+        |reader: &mut dyn Read| std::io::copy(&mut reader.take(limit + 1), &mut std::io::sink());
     let zlib = count(&mut flate2::read::ZlibDecoder::new(data));
     let raw = count(&mut flate2::read::DeflateDecoder::new(data));
     // Een renderer probeert bij een fout vaak de andere variant: de grootste telt.
@@ -110,7 +113,10 @@ fn jpeg_size(data: &[u8]) -> Option<(u64, u64)> {
 fn filter_names(stream: &Stream) -> Vec<Vec<u8>> {
     match stream.dict.get(b"Filter") {
         Ok(Object::Name(n)) => vec![n.clone()],
-        Ok(Object::Array(a)) => a.iter().filter_map(|o| o.as_name().ok().map(<[u8]>::to_vec)).collect(),
+        Ok(Object::Array(a)) => a
+            .iter()
+            .filter_map(|o| o.as_name().ok().map(<[u8]>::to_vec))
+            .collect(),
         _ => Vec::new(),
     }
 }
@@ -126,7 +132,12 @@ pub fn stream_is_unsafe(doc: &Document, stream: &Stream) -> bool {
         obj.as_i64().ok()
     };
     let filters = filter_names(stream);
-    if stream.dict.get(b"Subtype").and_then(Object::as_name).is_ok_and(|n| n == b"Image") {
+    if stream
+        .dict
+        .get(b"Subtype")
+        .and_then(Object::as_name)
+        .is_ok_and(|n| n == b"Image")
+    {
         let (w, h) = (int(b"Width").unwrap_or(0), int(b"Height").unwrap_or(0));
         if w < 0 || h < 0 || (w as u64).saturating_mul(h as u64) > MAX_IMAGE_PIXELS {
             return true;
@@ -134,7 +145,13 @@ pub fn stream_is_unsafe(doc: &Document, stream: &Stream) -> bool {
         if filters.iter().any(|f| f == b"DCTDecode") {
             // Het uitgepakte voorgaande filter is klein genoeg (zie hieronder); de JPEG zelf
             // kan andere afmetingen opgeven dan het woordenboek.
-            let jpeg = if filters.len() == 1 { Some(stream.content.clone()) } else { stream.decompressed_content_with_limit(MAX_STREAM_BYTES as usize).ok() };
+            let jpeg = if filters.len() == 1 {
+                Some(stream.content.clone())
+            } else {
+                stream
+                    .decompressed_content_with_limit(MAX_STREAM_BYTES as usize)
+                    .ok()
+            };
             if let Some((w, h)) = jpeg.as_deref().and_then(jpeg_size) {
                 if w.saturating_mul(h) > MAX_IMAGE_PIXELS {
                     return true;
@@ -144,13 +161,19 @@ pub fn stream_is_unsafe(doc: &Document, stream: &Stream) -> bool {
     }
     match filters.as_slice() {
         [] => stream.content.len() as u64 > MAX_STREAM_BYTES,
-        [f] if f == b"FlateDecode" || f == b"Fl" => inflated_size(&stream.content, MAX_STREAM_BYTES).is_none(),
+        [f] if f == b"FlateDecode" || f == b"Fl" => {
+            inflated_size(&stream.content, MAX_STREAM_BYTES).is_none()
+        }
         _ => {
             // Ketens en andere filters: lopdf pakt begrensd uit. Filters die lopdf niet
             // kent (beeldformaten) laten het niet groter worden dan de ruwe data.
             match stream.decompressed_content_with_limit(MAX_STREAM_BYTES as usize) {
                 Ok(_) => false,
-                Err(e) => matches!(e, lopdf::Error::Decompress(lopdf::DecompressError::MemoryLimitExceeded { .. }) | lopdf::Error::Decompress(lopdf::DecompressError::TooManyFilters { .. })),
+                Err(e) => matches!(
+                    e,
+                    lopdf::Error::Decompress(lopdf::DecompressError::MemoryLimitExceeded { .. })
+                        | lopdf::Error::Decompress(lopdf::DecompressError::TooManyFilters { .. })
+                ),
             }
         }
     }
@@ -158,18 +181,36 @@ pub fn stream_is_unsafe(doc: &Document, stream: &Stream) -> bool {
 
 /// Vervangt een te grote stream door een lege (een afbeelding door 1 witte pixel).
 fn neutralize(stream: &mut Stream) {
-    let is_image = stream.dict.get(b"Subtype").and_then(Object::as_name).is_ok_and(|n| n == b"Image");
-    for key in [b"Filter".as_slice(), b"DecodeParms", b"Length", b"SMask", b"Mask", b"Decode", b"DL"] {
+    let is_image = stream
+        .dict
+        .get(b"Subtype")
+        .and_then(Object::as_name)
+        .is_ok_and(|n| n == b"Image");
+    for key in [
+        b"Filter".as_slice(),
+        b"DecodeParms",
+        b"Length",
+        b"SMask",
+        b"Mask",
+        b"Decode",
+        b"DL",
+    ] {
         stream.dict.remove(key);
     }
     if is_image {
-        let mask = stream.dict.get(b"ImageMask").and_then(Object::as_bool).unwrap_or(false);
+        let mask = stream
+            .dict
+            .get(b"ImageMask")
+            .and_then(Object::as_bool)
+            .unwrap_or(false);
         stream.dict.set("Width", 1);
         stream.dict.set("Height", 1);
         if mask {
             stream.dict.set("BitsPerComponent", 1);
         } else {
-            stream.dict.set("ColorSpace", Object::Name(b"DeviceGray".to_vec()));
+            stream
+                .dict
+                .set("ColorSpace", Object::Name(b"DeviceGray".to_vec()));
             stream.dict.set("BitsPerComponent", 8);
         }
         stream.set_content(vec![0xFF]);
@@ -183,7 +224,9 @@ fn neutralize(stream: &mut Stream) {
 pub fn to_render_bytes(doc: &mut Document, checks: &mut StreamChecks) -> Result<Vec<u8>> {
     let mut bad = Vec::new();
     for (id, obj) in &doc.objects {
-        let Object::Stream(stream) = obj else { continue };
+        let Object::Stream(stream) = obj else {
+            continue;
+        };
         let len = stream.content.len();
         let unsafe_ = match checks.get(id) {
             Some(&(checked_len, result)) if checked_len == len => result,
@@ -214,7 +257,9 @@ pub fn to_render_bytes(doc: &mut Document, checks: &mut StreamChecks) -> Result<
 fn content_fits(stream: &Stream) -> bool {
     match filter_names(stream).as_slice() {
         [] => stream.content.len() <= MAX_CONTENT_BYTES,
-        [f] if f == b"FlateDecode" || f == b"Fl" => inflated_size(&stream.content, MAX_CONTENT_BYTES as u64).is_some(),
+        [f] if f == b"FlateDecode" || f == b"Fl" => {
+            inflated_size(&stream.content, MAX_CONTENT_BYTES as u64).is_some()
+        }
         _ => true,
     }
 }
@@ -225,7 +270,9 @@ pub fn content_bytes(stream: &Stream) -> Result<Vec<u8>> {
         bail!("stream too large")
     }
     if stream.dict.has(b"Filter") {
-        stream.decompressed_content_with_limit(MAX_CONTENT_BYTES).map_err(|e| anyhow!("{e}"))
+        stream
+            .decompressed_content_with_limit(MAX_CONTENT_BYTES)
+            .map_err(|e| anyhow!("{e}"))
     } else if stream.content.len() > MAX_CONTENT_BYTES {
         bail!("stream too large")
     } else {
@@ -238,7 +285,9 @@ pub fn content_bytes(stream: &Stream) -> Result<Vec<u8>> {
 fn points_at_removed(obj: &Object, removed: &HashSet<ObjectId>) -> bool {
     match obj {
         Object::Reference(id) => removed.contains(id),
-        Object::Array(items) => matches!(items.first(), Some(Object::Reference(id)) if removed.contains(id)),
+        Object::Array(items) => {
+            matches!(items.first(), Some(Object::Reference(id)) if removed.contains(id))
+        }
         _ => false,
     }
 }
@@ -262,8 +311,11 @@ fn scrub(obj: &mut Object, removed: &HashSet<ObjectId>) {
 }
 
 fn scrub_dict(dict: &mut Dictionary, removed: &HashSet<ObjectId>) {
-    let dead: Vec<Vec<u8>> =
-        dict.iter().filter(|(_, v)| points_at_removed(v, removed)).map(|(k, _)| k.clone()).collect();
+    let dead: Vec<Vec<u8>> = dict
+        .iter()
+        .filter(|(_, v)| points_at_removed(v, removed))
+        .map(|(k, _)| k.clone())
+        .collect();
     for key in dead {
         dict.remove(&key);
     }
@@ -284,7 +336,9 @@ fn purge_removed_pages(doc: &mut Document) {
         .iter()
         .filter(|(id, obj)| {
             !keep.contains(id)
-                && obj.as_dict().is_ok_and(|d| d.get(b"Type").ok().and_then(|t| t.as_name().ok()) == Some(b"Page".as_slice()))
+                && obj.as_dict().is_ok_and(|d| {
+                    d.get(b"Type").ok().and_then(|t| t.as_name().ok()) == Some(b"Page".as_slice())
+                })
         })
         .map(|(id, _)| *id)
         .collect();
@@ -342,16 +396,18 @@ fn flatten_page_tree(doc: &mut Document) -> Result<()> {
     // Onoplosbare /Kids overslaan en dubbele vermeldingen één keer tellen, zodat
     // onze telling gelijk blijft aan die van de renderer.
     let mut seen = HashSet::new();
-    let pages: Vec<ObjectId> =
-        page_ids(doc).into_iter().filter(|id| doc.get_dictionary(*id).is_ok() && seen.insert(*id)).collect();
+    let pages: Vec<ObjectId> = page_ids(doc)
+        .into_iter()
+        .filter(|id| doc.get_dictionary(*id).is_ok() && seen.insert(*id))
+        .collect();
     if pages.is_empty() {
         bail!(t("err.no_pages"));
     }
     for &pid in &pages {
         let media = inherited(doc, pid, b"MediaBox").unwrap_or_else(a4_box);
         let crop = inherited(doc, pid, b"CropBox");
-        let resources =
-            inherited(doc, pid, b"Resources").unwrap_or_else(|| Object::Dictionary(Dictionary::new()));
+        let resources = inherited(doc, pid, b"Resources")
+            .unwrap_or_else(|| Object::Dictionary(Dictionary::new()));
         // Rotatie als geheel getal; alles wat geen veelvoud van 90 is telt als 0, net als in de renderer.
         let rotate = inherited(doc, pid, b"Rotate")
             .and_then(|o| number(doc, &o))
@@ -386,7 +442,10 @@ pub fn set_page_order(doc: &mut Document, order: &[ObjectId]) -> Result<()> {
     let root_dict = doc.get_dictionary_mut(root)?;
     root_dict.set(
         "Kids",
-        order.iter().map(|&id| Object::Reference(id)).collect::<Vec<_>>(),
+        order
+            .iter()
+            .map(|&id| Object::Reference(id))
+            .collect::<Vec<_>>(),
     );
     root_dict.set("Count", order.len() as i64);
     Ok(())
@@ -398,9 +457,22 @@ fn number(doc: &Document, obj: &Object) -> Option<f32> {
 
 fn page_box(doc: &Document, pid: ObjectId, key: &[u8]) -> Option<[f32; 4]> {
     let obj = doc.get_dictionary(pid).ok()?.get(key).ok()?;
-    let Ok((_, Object::Array(arr))) = doc.dereference(obj) else { return None };
-    let v: Vec<f32> = arr.iter().filter_map(|o| number(doc, o)).filter(|n| n.is_finite()).collect();
-    (arr.len() == 4 && v.len() == 4).then(|| [v[0].min(v[2]), v[1].min(v[3]), v[0].max(v[2]), v[1].max(v[3])])
+    let Ok((_, Object::Array(arr))) = doc.dereference(obj) else {
+        return None;
+    };
+    let v: Vec<f32> = arr
+        .iter()
+        .filter_map(|o| number(doc, o))
+        .filter(|n| n.is_finite())
+        .collect();
+    (arr.len() == 4 && v.len() == 4).then(|| {
+        [
+            v[0].min(v[2]),
+            v[1].min(v[3]),
+            v[0].max(v[2]),
+            v[1].max(v[3]),
+        ]
+    })
 }
 
 /// MediaBox als (x0, y0, x1, y1), genormaliseerd.
@@ -413,7 +485,12 @@ pub fn media_box(doc: &Document, pid: ObjectId) -> [f32; 4] {
 pub fn visible_box(doc: &Document, pid: ObjectId) -> [f32; 4] {
     let media = media_box(doc, pid);
     let b = match page_box(doc, pid, b"CropBox") {
-        Some(c) => [c[0].max(media[0]), c[1].max(media[1]), c[2].min(media[2]), c[3].min(media[3])],
+        Some(c) => [
+            c[0].max(media[0]),
+            c[1].max(media[1]),
+            c[2].min(media[2]),
+            c[3].min(media[3]),
+        ],
         None => media,
     };
     if b[2] - b[0] < 0.01 || b[3] - b[1] < 0.01 {
@@ -530,7 +607,11 @@ fn named_destination(doc: &Document, name: &[u8]) -> Option<Object> {
     let unwrap = |value: &Object| -> Option<Object> {
         match doc.dereference(value).ok()?.1 {
             Object::Array(a) => Some(Object::Array(a.clone())),
-            Object::Dictionary(d) => d.get(b"D").ok().and_then(|o| doc.dereference(o).ok()).map(|(_, o)| o.clone()),
+            Object::Dictionary(d) => d
+                .get(b"D")
+                .ok()
+                .and_then(|o| doc.dereference(o).ok())
+                .map(|(_, o)| o.clone()),
             _ => None,
         }
     };
@@ -539,10 +620,20 @@ fn named_destination(doc: &Document, name: &[u8]) -> Option<Object> {
             return unwrap(value);
         }
     }
-    let root = catalog.get(b"Names").ok().and_then(|o| deref_dict(doc, o))?.get(b"Dests").ok()?;
+    let root = catalog
+        .get(b"Names")
+        .ok()
+        .and_then(|o| deref_dict(doc, o))?
+        .get(b"Dests")
+        .ok()?;
     let mut stack = vec![(deref_dict(doc, root)?, 0)];
     while let Some((node, depth)) = stack.pop() {
-        if let Some(Object::Array(pairs)) = node.get(b"Names").ok().and_then(|o| doc.dereference(o).ok()).map(|(_, o)| o) {
+        if let Some(Object::Array(pairs)) = node
+            .get(b"Names")
+            .ok()
+            .and_then(|o| doc.dereference(o).ok())
+            .map(|(_, o)| o)
+        {
             for pair in pairs.chunks(2) {
                 if pair.len() == 2 && pair[0].as_str().ok() == Some(name) {
                     return unwrap(&pair[1]);
@@ -550,8 +641,17 @@ fn named_destination(doc: &Document, name: &[u8]) -> Option<Object> {
             }
         }
         if depth < 32 {
-            if let Some(Object::Array(kids)) = node.get(b"Kids").ok().and_then(|o| doc.dereference(o).ok()).map(|(_, o)| o) {
-                stack.extend(kids.iter().filter_map(|k| deref_dict(doc, k)).map(|d| (d, depth + 1)));
+            if let Some(Object::Array(kids)) = node
+                .get(b"Kids")
+                .ok()
+                .and_then(|o| doc.dereference(o).ok())
+                .map(|(_, o)| o)
+            {
+                stack.extend(
+                    kids.iter()
+                        .filter_map(|k| deref_dict(doc, k))
+                        .map(|d| (d, depth + 1)),
+                );
             }
         }
     }
@@ -569,20 +669,31 @@ fn resolve_named_destinations(doc: &mut Document) {
     let mut updates: Vec<(ObjectId, bool, Object)> = Vec::new();
     for pid in page_ids(doc) {
         for id in annot_refs(doc, pid) {
-            let Ok(dict) = doc.get_dictionary(id) else { continue };
-            if let Some(dest) = dict.get(b"Dest").ok().and_then(name_of).and_then(|n| named_destination(doc, &n)) {
+            let Ok(dict) = doc.get_dictionary(id) else {
+                continue;
+            };
+            if let Some(dest) = dict
+                .get(b"Dest")
+                .ok()
+                .and_then(name_of)
+                .and_then(|n| named_destination(doc, &n))
+            {
                 updates.push((id, false, dest));
             }
             let action = dict.get(b"A").ok().and_then(|o| deref_dict(doc, o));
-            if let Some(dest) =
-                action.and_then(|a| a.get(b"D").ok()).and_then(name_of).and_then(|n| named_destination(doc, &n))
+            if let Some(dest) = action
+                .and_then(|a| a.get(b"D").ok())
+                .and_then(name_of)
+                .and_then(|n| named_destination(doc, &n))
             {
                 updates.push((id, true, dest));
             }
         }
     }
     for (id, in_action, dest) in updates {
-        let Ok(dict) = doc.get_dictionary_mut(id) else { continue };
+        let Ok(dict) = doc.get_dictionary_mut(id) else {
+            continue;
+        };
         if in_action {
             dict.remove(b"A");
         }
@@ -592,7 +703,9 @@ fn resolve_named_destinations(doc: &mut Document) {
 
 /// Voegt de formuliervelden van een ingevoegd document toe aan het formulier van `doc`.
 fn merge_acroform(doc: &mut Document, other_form: Dictionary) -> Result<()> {
-    let Ok(Object::Array(fields)) = other_form.get(b"Fields").cloned() else { return Ok(()) };
+    let Ok(Object::Array(fields)) = other_form.get(b"Fields").cloned() else {
+        return Ok(());
+    };
     if fields.is_empty() {
         return Ok(());
     }
@@ -658,7 +771,10 @@ pub fn insert_pdf(doc: &mut Document, other_bytes: &[u8], at: usize) -> Result<u
 pub fn extract_pages(doc: &Document, indices: &[usize]) -> Result<Vec<u8>> {
     let mut copy = doc.clone();
     let all = page_ids(&copy);
-    let order: Vec<ObjectId> = indices.iter().filter_map(|&i| all.get(i).copied()).collect();
+    let order: Vec<ObjectId> = indices
+        .iter()
+        .filter_map(|&i| all.get(i).copied())
+        .collect();
     set_page_order(&mut copy, &order)?;
     to_bytes_for_saving(&copy)
 }
@@ -681,11 +797,13 @@ fn text_string(s: &str) -> Object {
 
 /// Unicode-teken voor een byte in PDFDocEncoding (wijkt in 0x18..0x1F en 0x80..0xA0 af van Latin-1).
 fn pdf_doc_char(byte: u8) -> char {
-    const LOW: [u32; 8] = [0x02D8, 0x02C7, 0x02C6, 0x02D9, 0x02DD, 0x02DB, 0x02DA, 0x02DC];
+    const LOW: [u32; 8] = [
+        0x02D8, 0x02C7, 0x02C6, 0x02D9, 0x02DD, 0x02DB, 0x02DA, 0x02DC,
+    ];
     const HIGH: [u32; 33] = [
-        0x2022, 0x2020, 0x2021, 0x2026, 0x2014, 0x2013, 0x0192, 0x2044, 0x2039, 0x203A, 0x2212, 0x2030, 0x201E,
-        0x201C, 0x201D, 0x2018, 0x2019, 0x201A, 0x2122, 0xFB01, 0xFB02, 0x0141, 0x0152, 0x0160, 0x0178, 0x017D,
-        0x0131, 0x0142, 0x0153, 0x0161, 0x017E, 0xFFFD, 0x20AC,
+        0x2022, 0x2020, 0x2021, 0x2026, 0x2014, 0x2013, 0x0192, 0x2044, 0x2039, 0x203A, 0x2212,
+        0x2030, 0x201E, 0x201C, 0x201D, 0x2018, 0x2019, 0x201A, 0x2122, 0xFB01, 0xFB02, 0x0141,
+        0x0152, 0x0160, 0x0178, 0x017D, 0x0131, 0x0142, 0x0153, 0x0161, 0x017E, 0xFFFD, 0x20AC,
     ];
     let code = match byte {
         0x18..=0x1F => LOW[(byte - 0x18) as usize],
@@ -770,7 +888,10 @@ pub(crate) fn content_string(s: &str) -> Result<Vec<u8>> {
         }
     }
     if !unsupported.is_empty() {
-        bail!("{}", tf("err.unsupported_chars", &[("chars", &unsupported)]));
+        bail!(
+            "{}",
+            tf("err.unsupported_chars", &[("chars", &unsupported)])
+        );
     }
     out.push(b')');
     Ok(out)
@@ -797,7 +918,11 @@ fn wrap_text(text: &str, size: f32, max_width: f32) -> Vec<String> {
     for paragraph in text.lines() {
         let mut line = String::new();
         for word in paragraph.split_whitespace() {
-            let candidate = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+            let candidate = if line.is_empty() {
+                word.to_string()
+            } else {
+                format!("{line} {word}")
+            };
             if text_width(&candidate, size, false) > max_width && !line.is_empty() {
                 lines.push(std::mem::replace(&mut line, word.to_string()));
             } else {
@@ -821,11 +946,19 @@ pub fn page_text(doc: &Document, index: usize) -> String {
         crate::textedit::Complexity::TooLarge => return String::new(),
         crate::textedit::Complexity::DeepNesting => {
             let lines = crate::textedit::text_lines(doc, index).unwrap_or_default();
-            return lines.into_iter().map(|l| l.text).collect::<Vec<_>>().join("\n");
+            return lines
+                .into_iter()
+                .map(|l| l.text)
+                .collect::<Vec<_>>()
+                .join("\n");
         }
         crate::textedit::Complexity::Normal => {}
     }
-    guarded(|| doc.extract_text_with_limit(&[index as u32 + 1], MAX_CONTENT_BYTES).unwrap_or_default()).unwrap_or_default()
+    guarded(|| {
+        doc.extract_text_with_limit(&[index as u32 + 1], MAX_CONTENT_BYTES)
+            .unwrap_or_default()
+    })
+    .unwrap_or_default()
 }
 
 #[derive(Clone, Debug)]
@@ -836,7 +969,8 @@ pub struct SearchHit {
 
 /// Vouwt een teken naar kleine letters; de slot-sigma telt als gewone sigma.
 fn fold(c: char) -> impl Iterator<Item = char> {
-    c.to_lowercase().map(|l| if l == '\u{03C2}' { '\u{03C3}' } else { l })
+    c.to_lowercase()
+        .map(|l| if l == '\u{03C2}' { '\u{03C3}' } else { l })
 }
 
 /// Hoofdletterongevoelig zoeken; `texts` bevat de tekst per pagina.
@@ -847,20 +981,33 @@ pub fn search(texts: &[String], query: &str) -> Vec<SearchHit> {
         return hits;
     }
     for (page, text) in texts.iter().enumerate() {
-        let chars: Vec<char> = text.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).collect();
+        let chars: Vec<char> = text
+            .chars()
+            .map(|c| if c.is_whitespace() { ' ' } else { c })
+            .collect();
         // Gevouwen tekst met per teken de index van het oorspronkelijke teken:
         // vouwen kan één teken in meerdere veranderen.
-        let folded: Vec<(char, usize)> =
-            chars.iter().enumerate().flat_map(|(i, &c)| fold(c).map(move |l| (l, i))).collect();
+        let folded: Vec<(char, usize)> = chars
+            .iter()
+            .enumerate()
+            .flat_map(|(i, &c)| fold(c).map(move |l| (l, i)))
+            .collect();
         let mut i = 0;
         while i + needle.len() <= folded.len() {
-            if folded[i..i + needle.len()].iter().map(|(c, _)| *c).eq(needle.iter().copied()) {
+            if folded[i..i + needle.len()]
+                .iter()
+                .map(|(c, _)| *c)
+                .eq(needle.iter().copied())
+            {
                 let first = folded[i].1;
                 let last = folded[i + needle.len() - 1].1;
                 let start = first.saturating_sub(30);
                 let end = (last + 41).min(chars.len());
                 let snippet: String = chars[start..end].iter().collect();
-                hits.push(SearchHit { page, snippet: format!("…{}…", snippet.trim()) });
+                hits.push(SearchHit {
+                    page,
+                    snippet: format!("…{}…", snippet.trim()),
+                });
                 i += needle.len();
                 if hits.len() >= 500 {
                     return hits;
@@ -973,8 +1120,14 @@ pub fn add_annotation(doc: &mut Document, page_index: usize, a: &NewAnnot) -> Re
             extra.set(
                 "QuadPoints",
                 vec![
-                    rect[0].into(), rect[3].into(), rect[2].into(), rect[3].into(),
-                    rect[0].into(), rect[1].into(), rect[2].into(), rect[1].into(),
+                    rect[0].into(),
+                    rect[3].into(),
+                    rect[2].into(),
+                    rect[3].into(),
+                    rect[0].into(),
+                    rect[1].into(),
+                    rect[2].into(),
+                    rect[1].into(),
                 ],
             );
         }
@@ -1009,7 +1162,10 @@ pub fn add_annotation(doc: &mut Document, page_index: usize, a: &NewAnnot) -> Re
             let size = 12.0;
             let leading = 15.0;
             let pad = 4.0;
-            let d = bbox(to_display(m, rect[0], rect[1]), to_display(m, rect[2], rect[3]));
+            let d = bbox(
+                to_display(m, rect[0], rect[1]),
+                to_display(m, rect[2], rect[3]),
+            );
             let mut w = d[2] - d[0];
             if w < 40.0 {
                 w = 200.0;
@@ -1063,7 +1219,11 @@ pub fn add_annotation(doc: &mut Document, page_index: usize, a: &NewAnnot) -> Re
             }
             c.push('S');
             content = c;
-            let ink: Vec<Object> = a.points.iter().flat_map(|&(x, y)| [x.into(), y.into()]).collect();
+            let ink: Vec<Object> = a
+                .points
+                .iter()
+                .flat_map(|&(x, y)| [x.into(), y.into()])
+                .collect();
             extra.set("InkList", vec![Object::Array(ink)]);
             extra.set("BS", dictionary! { "W" => 2 });
         }
@@ -1084,7 +1244,17 @@ pub fn add_annotation(doc: &mut Document, page_index: usize, a: &NewAnnot) -> Re
     };
     if upright.is_some() && rotation(doc, pid) != 0 {
         // Alleen de rotatie: de viewer past de gedraaide box daarna in /Rect.
-        form.set("Matrix", vec![m[0].into(), m[1].into(), m[2].into(), m[3].into(), 0.into(), 0.into()]);
+        form.set(
+            "Matrix",
+            vec![
+                m[0].into(),
+                m[1].into(),
+                m[2].into(),
+                m[3].into(),
+                0.into(),
+                0.into(),
+            ],
+        );
     }
     let ap = doc.add_object(Stream::new(form, content_bytes));
     let mut annot = dictionary! {
@@ -1109,14 +1279,23 @@ pub fn add_annotation(doc: &mut Document, page_index: usize, a: &NewAnnot) -> Re
     // Aan /Annots hangen (direct array, verwijzing naar array, of nog niet aanwezig).
     let existing = doc.get_dictionary(pid)?.get(b"Annots").ok().cloned();
     match existing {
-        Some(Object::Reference(arr_id)) if doc.get_object(arr_id).map(|o| o.as_array().is_ok()).unwrap_or(false) => {
-            doc.get_object_mut(arr_id)?.as_array_mut()?.push(annot_id.into());
+        Some(Object::Reference(arr_id))
+            if doc
+                .get_object(arr_id)
+                .map(|o| o.as_array().is_ok())
+                .unwrap_or(false) =>
+        {
+            doc.get_object_mut(arr_id)?
+                .as_array_mut()?
+                .push(annot_id.into());
         }
         Some(Object::Array(mut arr)) => {
             arr.push(annot_id.into());
             doc.get_dictionary_mut(pid)?.set("Annots", arr);
         }
-        _ => doc.get_dictionary_mut(pid)?.set("Annots", vec![Object::Reference(annot_id)]),
+        _ => doc
+            .get_dictionary_mut(pid)?
+            .set("Annots", vec![Object::Reference(annot_id)]),
     }
     Ok(annot_id)
 }
@@ -1124,14 +1303,23 @@ pub fn add_annotation(doc: &mut Document, page_index: usize, a: &NewAnnot) -> Re
 /// Hangt een annotatie aan /Annots van de pagina (directe array, verwijzing, of nog niet aanwezig).
 fn attach_annotation(doc: &mut Document, pid: ObjectId, annot_id: ObjectId) -> Result<()> {
     match doc.get_dictionary(pid)?.get(b"Annots").ok().cloned() {
-        Some(Object::Reference(arr_id)) if doc.get_object(arr_id).map(|o| o.as_array().is_ok()).unwrap_or(false) => {
-            doc.get_object_mut(arr_id)?.as_array_mut()?.push(annot_id.into());
+        Some(Object::Reference(arr_id))
+            if doc
+                .get_object(arr_id)
+                .map(|o| o.as_array().is_ok())
+                .unwrap_or(false) =>
+        {
+            doc.get_object_mut(arr_id)?
+                .as_array_mut()?
+                .push(annot_id.into());
         }
         Some(Object::Array(mut arr)) => {
             arr.push(annot_id.into());
             doc.get_dictionary_mut(pid)?.set("Annots", arr);
         }
-        _ => doc.get_dictionary_mut(pid)?.set("Annots", vec![Object::Reference(annot_id)]),
+        _ => doc
+            .get_dictionary_mut(pid)?
+            .set("Annots", vec![Object::Reference(annot_id)]),
     }
     Ok(())
 }
@@ -1146,11 +1334,20 @@ const MAX_IMAGE_SIDE: u32 = 2400;
 ///
 /// De afbeelding wordt een stempel-annotatie, zodat hij in de lijst met
 /// opmerkingen staat en weer te verwijderen is.
-pub fn add_image(doc: &mut Document, page_index: usize, rect: [f32; 4], file: &[u8]) -> Result<ObjectId> {
+pub fn add_image(
+    doc: &mut Document,
+    page_index: usize,
+    rect: [f32; 4],
+    file: &[u8],
+) -> Result<ObjectId> {
     let pid = page_id(doc, page_index)?;
     let decoded = image::load_from_memory(file).map_err(|_| anyhow!(t("err.image")))?;
     let decoded = if decoded.width().max(decoded.height()) > MAX_IMAGE_SIDE {
-        decoded.resize(MAX_IMAGE_SIDE, MAX_IMAGE_SIDE, image::imageops::FilterType::Triangle)
+        decoded.resize(
+            MAX_IMAGE_SIDE,
+            MAX_IMAGE_SIDE,
+            image::imageops::FilterType::Triangle,
+        )
     } else {
         decoded
     };
@@ -1168,7 +1365,10 @@ pub fn add_image(doc: &mut Document, page_index: usize, rect: [f32; 4], file: &[
 
     // Opmaak in weergaveruimte, net als bij een tekstvak.
     let (dw, dh, m) = display_space(doc, pid);
-    let d = bbox(to_display(m, rect[0], rect[1]), to_display(m, rect[2], rect[3]));
+    let d = bbox(
+        to_display(m, rect[0], rect[1]),
+        to_display(m, rect[2], rect[3]),
+    );
     let aspect = pw as f32 / ph as f32;
     let (box_w, box_h) = (d[2] - d[0], d[3] - d[1]);
     let (mut w, mut h) = if box_w < 8.0 || box_h < 8.0 {
@@ -1206,9 +1406,22 @@ pub fn add_image(doc: &mut Document, page_index: usize, rect: [f32; 4], file: &[
         "Resources" => dictionary! { "XObject" => dictionary! { "Im0" => image_id } },
     };
     if rotation(doc, pid) != 0 {
-        form.set("Matrix", vec![m[0].into(), m[1].into(), m[2].into(), m[3].into(), 0.into(), 0.into()]);
+        form.set(
+            "Matrix",
+            vec![
+                m[0].into(),
+                m[1].into(),
+                m[2].into(),
+                m[3].into(),
+                0.into(),
+                0.into(),
+            ],
+        );
     }
-    let ap = doc.add_object(Stream::new(form, format!("q {w:.3} 0 0 {h:.3} 0 0 cm /Im0 Do Q").into_bytes()));
+    let ap = doc.add_object(Stream::new(
+        form,
+        format!("q {w:.3} 0 0 {h:.3} 0 0 cm /Im0 Do Q").into_bytes(),
+    ));
     let annot_id = doc.add_object(dictionary! {
         "Type" => "Annot", "Subtype" => "Stamp", "Name" => "Image",
         "Rect" => vec![rect[0].into(), rect[1].into(), rect[2].into(), rect[3].into()],
@@ -1226,22 +1439,49 @@ fn is_image_annotation(dict: &Dictionary) -> bool {
 
 /// Verplaatst of schaalt een geplaatste afbeelding door zijn kader te wijzigen.
 /// Een viewer past de weergave vanzelf in het nieuwe kader.
-pub fn set_image_rect(doc: &mut Document, page_index: usize, annot: ObjectId, rect: [f32; 4]) -> Result<()> {
+pub fn set_image_rect(
+    doc: &mut Document,
+    page_index: usize,
+    annot: ObjectId,
+    rect: [f32; 4],
+) -> Result<()> {
     let pid = page_id(doc, page_index)?;
-    let known = annot_refs(doc, pid).contains(&annot) && doc.get_dictionary(annot).is_ok_and(is_image_annotation);
-    let rect = [rect[0].min(rect[2]), rect[1].min(rect[3]), rect[0].max(rect[2]), rect[1].max(rect[3])];
-    if !known || !rect.iter().all(|v| v.is_finite()) || rect[2] - rect[0] < 1.0 || rect[3] - rect[1] < 1.0 {
+    let known = annot_refs(doc, pid).contains(&annot)
+        && doc.get_dictionary(annot).is_ok_and(is_image_annotation);
+    let rect = [
+        rect[0].min(rect[2]),
+        rect[1].min(rect[3]),
+        rect[0].max(rect[2]),
+        rect[1].max(rect[3]),
+    ];
+    if !known
+        || !rect.iter().all(|v| v.is_finite())
+        || rect[2] - rect[0] < 1.0
+        || rect[3] - rect[1] < 1.0
+    {
         bail!(t("err.too_small"));
     }
     let dict = doc.get_dictionary_mut(annot)?;
-    dict.set("Rect", vec![rect[0].into(), rect[1].into(), rect[2].into(), rect[3].into()]);
+    dict.set(
+        "Rect",
+        vec![
+            rect[0].into(),
+            rect[1].into(),
+            rect[2].into(),
+            rect[3].into(),
+        ],
+    );
     dict.set("M", now_pdf_date());
     Ok(())
 }
 
 fn annot_refs(doc: &Document, pid: ObjectId) -> Vec<ObjectId> {
-    let Ok(page) = doc.get_dictionary(pid) else { return vec![] };
-    let Ok(obj) = page.get(b"Annots") else { return vec![] };
+    let Ok(page) = doc.get_dictionary(pid) else {
+        return vec![];
+    };
+    let Ok(obj) = page.get(b"Annots") else {
+        return vec![];
+    };
     match doc.dereference(obj) {
         Ok((_, Object::Array(arr))) => arr.iter().filter_map(|o| o.as_reference().ok()).collect(),
         _ => vec![],
@@ -1252,7 +1492,9 @@ pub fn list_annotations(doc: &Document) -> Vec<AnnotInfo> {
     let mut out = Vec::new();
     for (page, pid) in page_ids(doc).into_iter().enumerate() {
         for id in annot_refs(doc, pid) {
-            let Ok(dict) = doc.get_dictionary(id) else { continue };
+            let Ok(dict) = doc.get_dictionary(id) else {
+                continue;
+            };
             let subtype = dict
                 .get(b"Subtype")
                 .ok()
@@ -1268,7 +1510,10 @@ pub fn list_annotations(doc: &Document) -> Vec<AnnotInfo> {
                 "Ink" => t("annot.ink"),
                 "Underline" => t("annot.underline"),
                 "StrikeOut" => t("annot.strikeout"),
-                "Stamp" if dict.get(b"Name").ok().and_then(|n| n.as_name().ok()) == Some(b"Image".as_slice()) => {
+                "Stamp"
+                    if dict.get(b"Name").ok().and_then(|n| n.as_name().ok())
+                        == Some(b"Image".as_slice()) =>
+                {
                     t("annot.image")
                 }
                 "Stamp" => t("annot.stamp"),
@@ -1282,16 +1527,26 @@ pub fn list_annotations(doc: &Document) -> Vec<AnnotInfo> {
                 .and_then(|(_, o)| o.as_str().ok())
                 .map(decode_text_string)
                 .unwrap_or_default();
-            let corners: Vec<f32> = match dict.get(b"Rect").ok().and_then(|o| doc.dereference(o).ok()) {
-                Some((_, Object::Array(a))) => a.iter().filter_map(|o| number(doc, o)).collect(),
-                _ => Vec::new(),
-            };
+            let corners: Vec<f32> =
+                match dict.get(b"Rect").ok().and_then(|o| doc.dereference(o).ok()) {
+                    Some((_, Object::Array(a))) => {
+                        a.iter().filter_map(|o| number(doc, o)).collect()
+                    }
+                    _ => Vec::new(),
+                };
             let rect = match corners[..] {
                 [a, b, c, d] => [a.min(c), b.min(d), a.max(c), b.max(d)],
                 _ => [0.0; 4],
             };
             let is_image = is_image_annotation(dict);
-            out.push(AnnotInfo { id, page, kind, contents, rect, is_image });
+            out.push(AnnotInfo {
+                id,
+                page,
+                kind,
+                contents,
+                rect,
+                is_image,
+            });
         }
     }
     out
@@ -1307,11 +1562,16 @@ pub fn delete_annotation(doc: &mut Document, page_index: usize, annot: ObjectId)
     loop {
         let mut found = Vec::new();
         for &id in &refs {
-            let Ok(dict) = doc.get_dictionary(id) else { continue };
+            let Ok(dict) = doc.get_dictionary(id) else {
+                continue;
+            };
             let target = |key: &[u8]| dict.get(key).ok().and_then(|o| o.as_reference().ok());
             if doomed.contains(&id) {
                 found.extend(target(b"Popup"));
-            } else if [b"Parent".as_slice(), b"IRT"].iter().any(|k| target(k).is_some_and(|t| doomed.contains(&t))) {
+            } else if [b"Parent".as_slice(), b"IRT"]
+                .iter()
+                .any(|k| target(k).is_some_and(|t| doomed.contains(&t)))
+            {
                 found.push(id);
             }
         }
@@ -1358,8 +1618,18 @@ fn resources_id(doc: &mut Document, pid: ObjectId) -> Result<ObjectId> {
     }
 }
 
-fn add_resource(doc: &mut Document, res: ObjectId, category: &str, name: &str, value: Object) -> Result<()> {
-    let sub = doc.get_dictionary(res)?.get(category.as_bytes()).ok().cloned();
+fn add_resource(
+    doc: &mut Document,
+    res: ObjectId,
+    category: &str,
+    name: &str,
+    value: Object,
+) -> Result<()> {
+    let sub = doc
+        .get_dictionary(res)?
+        .get(category.as_bytes())
+        .ok()
+        .cloned();
     match sub {
         Some(Object::Reference(id)) if doc.get_dictionary(id).is_ok() => {
             doc.get_dictionary_mut(id)?.set(name, value);
@@ -1392,7 +1662,11 @@ pub(crate) fn overlay(
         add_resource(doc, res, "ExtGState", &format!("PkGS{}", gs.0), gs.into())?;
     }
 
-    let m = if display_space_coords { display_space(doc, pid).2 } else { [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] };
+    let m = if display_space_coords {
+        display_space(doc, pid).2
+    } else {
+        [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+    };
     let mut stream = format!(
         "Q q {} {} {} {} {:.3} {:.3} cm\n",
         m[0], m[1], m[2], m[3], m[4], m[5]
@@ -1431,7 +1705,13 @@ pub struct Watermark {
 
 impl Default for Watermark {
     fn default() -> Self {
-        Self { text: t("wm.default").into(), size: 72.0, opacity: 0.25, color: [0.8, 0.1, 0.1], diagonal: true }
+        Self {
+            text: t("wm.default").into(),
+            size: 72.0,
+            opacity: 0.25,
+            color: [0.8, 0.1, 0.1],
+            diagonal: true,
+        }
     }
 }
 
@@ -1485,8 +1765,13 @@ pub fn add_page_numbers(doc: &mut Document, format: &str) -> Result<()> {
             .replace("{N}", &total.to_string());
         let (w, _, _) = display_space(doc, pid);
         let tw = text_width(&label, size, false);
-        let mut content =
-            format!("/PkGS{} gs 0.25 0.25 0.25 rg BT /PkF{} {size} Tf {:.2} 24 Td ", gs.0, font.0, (w - tw) / 2.0).into_bytes();
+        let mut content = format!(
+            "/PkGS{} gs 0.25 0.25 0.25 rg BT /PkF{} {size} Tf {:.2} 24 Td ",
+            gs.0,
+            font.0,
+            (w - tw) / 2.0
+        )
+        .into_bytes();
         content.extend(content_string(&label)?);
         content.extend_from_slice(b" Tj ET");
         overlay(doc, pid, content, font, Some(gs), true)?;
@@ -1508,13 +1793,19 @@ pub struct Meta {
     pub producer: String,
 }
 
-const META_KEYS: [&str; 6] = ["Title", "Author", "Subject", "Keywords", "Creator", "Producer"];
+const META_KEYS: [&str; 6] = [
+    "Title", "Author", "Subject", "Keywords", "Creator", "Producer",
+];
 
 impl Meta {
     fn fields(&mut self) -> [&mut String; 6] {
         [
-            &mut self.title, &mut self.author, &mut self.subject,
-            &mut self.keywords, &mut self.creator, &mut self.producer,
+            &mut self.title,
+            &mut self.author,
+            &mut self.subject,
+            &mut self.keywords,
+            &mut self.creator,
+            &mut self.producer,
         ]
     }
 }
